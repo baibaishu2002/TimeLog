@@ -9,8 +9,6 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M8 14h2M14 14h2M8 17.5h2M14 17.5h2"/></svg>',
     review:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
-    settings:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.15.6.64 1.05 1.26 1.16H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>',
     clock:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
     plus:
@@ -31,26 +29,18 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.8 19.5h18.4z"/><path d="M12 9v4.5M12 17h.01"/></svg>',
     close:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    check:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
     timer:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9v4.5l2.8 1.7M9 2h6M12 2v3"/></svg>',
-    play:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>',
-    stop:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
     sun:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
     moon:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.2A8.2 8.2 0 0 1 8.8 4 8.6 8.6 0 1 0 20 15.2Z"/></svg>',
     monitor:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
-    refresh:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.5 8a7 7 0 0 1 11-1.5L20 12M4 12l2.5 5.5A7 7 0 0 0 17.5 16"/></svg>',
-    external:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
     leaf:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4C12 4 6 8 6 15a5 5 0 0 0 5 5c7 0 9-7 9-16Z"/><path d="M4 21c2-5 5-8 10-11"/></svg>'
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4C12 4 6 8 6 15a5 5 0 0 0 5 5c7 0 9-7 9-16Z"/><path d="M4 21c2-5 5-8 10-11"/></svg>',
+    chevronDown:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
   };
 
   function icon(name, className) {
@@ -165,7 +155,7 @@
       dialog.close('replaced');
     }
     clear(dialog);
-    dialog.className = 'app-dialog' + (opts.tone ? ' dialog-' + opts.tone : '');
+    dialog.className = 'app-dialog' + (opts.tone ? ' dialog-' + opts.tone : '') + (opts.className ? ' ' + opts.className : '');
 
     var settled = false;
     var resolvePromise;
@@ -257,6 +247,8 @@
       finish(null);
     };
     var onClose = function () {
+      // 上一个弹窗 close() 派发的 close 事件是异步的，可能落在新弹窗已打开之后
+      if (dialog.open) return;
       if (!settled) finish(null);
     };
     var onBackdrop = function (event) {
@@ -363,7 +355,7 @@
     document.documentElement.dataset.theme = effective;
     document.documentElement.style.colorScheme = effective;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', effective === 'dark' ? '#121714' : '#f6f7f4');
+    if (meta) meta.setAttribute('content', effective === 'dark' ? '#0e0e0e' : '#ffffff');
     return effective;
   }
 
@@ -378,26 +370,9 @@
     };
   }
 
-  function scrollToElement(node) {
-    if (!node || !node.scrollIntoView) return;
-    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setTimeout(function () {
-      if (node.focus && !node.disabled) node.focus({ preventScroll: true });
-    }, 260);
-  }
-
-  function formatDuration(minutes) {
-    return U.formatDuration(minutes);
-  }
-
-  function formatPercent(ratio) {
-    return U.formatPercent(ratio);
-  }
-
   TL.ui = {
     icon: icon,
     el: el,
-    appendChildren: appendChildren,
     clear: clear,
     showToast: showToast,
     showModal: showModal,
@@ -409,9 +384,6 @@
     closeModal: closeModal,
     applyTheme: applyTheme,
     effectiveTheme: effectiveTheme,
-    onSystemThemeChange: onSystemThemeChange,
-    scrollToElement: scrollToElement,
-    formatDuration: formatDuration,
-    formatPercent: formatPercent
+    onSystemThemeChange: onSystemThemeChange
   };
 })(typeof window !== 'undefined' ? window : globalThis);

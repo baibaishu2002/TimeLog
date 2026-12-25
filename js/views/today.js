@@ -8,25 +8,17 @@
   var D = TL.dates;
   var M = TL.markdown;
 
-  function formatDateTitle(date) {
-    return D.formatDateCN(date);
-  }
-
   function todayView(rootEl) {
     var app = TL.app;
     var draft = app.getDraft();
     var date = app.getSelectedDate();
     var today = app.getTodayDate();
-    var storage = app.getStorage();
-    var timer = app.getTimer();
-    var elapsedNode = null;
     var entriesList = null;
     var summaryEl = null;
     var notesEl = null;
     var unsavedNode = null;
     var saveButton = null;
     var dateDisplay = null;
-    var scheduleHintNode = null;
     var entryCountNode = null;
 
     var view = UI.el('section', { class: 'view today-view' });
@@ -286,7 +278,7 @@
         type: 'button',
         title: '点击返回今天'
       }, [
-        UI.el('span', { class: 'date-main', text: formatDateTitle(date) }),
+        UI.el('span', { class: 'date-main', text: D.formatDateCN(date) }),
         date === today ? UI.el('span', { class: 'today-pill', text: '今天' }) : null
       ]);
       dateDisplay.addEventListener('click', function () {
@@ -360,25 +352,7 @@
       grid.appendChild(field('起床', 'wake', current.wake));
       grid.appendChild(field('入睡', 'sleep', current.sleep));
       card.appendChild(grid);
-      scheduleHintNode = UI.el('p', { class: 'card-hint' });
-      updateScheduleHint();
-      card.appendChild(scheduleHintNode);
       return card;
-    }
-
-    function updateScheduleHint() {
-      if (!scheduleHintNode) return;
-      var current = app.getDraft();
-      if (!current) return;
-      var wakeM = U.timeToMinutes(current.wake);
-      var sleepM = U.timeToMinutes(current.sleep);
-      if (wakeM !== null && sleepM !== null && sleepM >= wakeM) {
-        scheduleHintNode.textContent = '起床至入睡跨度 ' + U.formatDuration(sleepM - wakeM);
-      } else if (current.wake || current.sleep) {
-        scheduleHintNode.textContent = '请补全起床和入睡时间，且入睡不能早于起床。';
-      } else {
-        scheduleHintNode.textContent = '可以只写日记，不填写作息。';
-      }
     }
 
     function diaryCard() {
@@ -403,7 +377,6 @@
         refreshMeta();
       });
       card.appendChild(textarea);
-      card.appendChild(UI.el('p', { class: 'card-hint', text: '仅日记也可以直接保存；没有作息和时间条目的日期不参与复盘统计。' }));
       return card;
     }
 
@@ -611,119 +584,6 @@
       entriesList = UI.el('div', { class: 'entry-list' });
       card.appendChild(entriesList);
       renderEntries();
-      card.appendChild(
-        UI.el('p', { class: 'card-hint', text: '条目可先填写一部分；点击保存时统一检查缺失、重叠、跨午夜和超出作息范围。' })
-      );
-      return card;
-    }
-
-    function timerCard() {
-      var currentTimer = app.getTimer();
-      var card = UI.el('section', { class: 'card timer-card' + (currentTimer ? ' is-running' : '') });
-      if (currentTimer) {
-        var elapsed = U.formatDuration(app.getTimerElapsedMinutes(currentTimer));
-        elapsedNode = UI.el('strong', { class: 'timer-elapsed', text: elapsed });
-        var cardHead = UI.el('div', { class: 'card-heading' }, [
-          UI.el('div', { class: 'card-title' }, [
-            UI.el('span', { class: 'card-icon timer-icon' }, UI.icon('timer')),
-            UI.el('h2', { text: '运行中的计时' })
-          ]),
-          UI.el('span', { class: 'timer-live-badge', text: '计时中' })
-        ]);
-        card.appendChild(cardHead);
-        var meta = UI.el('div', { class: 'timer-meta' }, [
-          UI.el('span', { class: 'category-dot', style: { background: app.getCategoryColor(currentTimer.category) } }),
-          UI.el('strong', { text: currentTimer.category }),
-          UI.el('span', { class: 'muted-dot', text: '·' }),
-          UI.el('span', { text: '开始于 ' + D.formatDateCN(currentTimer.startDate, { withWeekday: false }) + ' ' + currentTimer.startTime })
-        ]);
-        card.appendChild(meta);
-        if (currentTimer.description) {
-          card.appendChild(UI.el('p', { class: 'timer-desc', text: currentTimer.description }));
-        }
-        var elapsedRow = UI.el('div', { class: 'timer-elapsed-row' }, [
-          UI.el('span', { class: 'timer-elapsed-label', text: '已计时' }),
-          elapsedNode
-        ]);
-        card.appendChild(elapsedRow);
-        if (currentTimer.startDate !== date) {
-          var jump = UI.el('button', { class: 'button button-secondary button-small', type: 'button', text: '前往开始日期' });
-          jump.addEventListener('click', function () { app.openDate(currentTimer.startDate); });
-          card.appendChild(UI.el('div', { class: 'timer-actions' }, [jump]));
-        }
-        var endButton = UI.el('button', { class: 'button button-danger', type: 'button' }, [
-          UI.icon('stop'),
-          UI.el('span', { text: '结束计时' })
-        ]);
-        endButton.addEventListener('click', function () {
-          app.finalizeTimer({});
-        });
-        card.appendChild(UI.el('div', { class: 'timer-end-row' }, [
-          UI.el('p', { class: 'card-hint', text: '结束后只加入本机草稿，不会自动写入每日文件。' }),
-          endButton
-        ]));
-        return card;
-      }
-
-      card.appendChild(
-        UI.el('div', { class: 'card-heading' }, [
-          UI.el('div', { class: 'card-title' }, [
-            UI.el('span', { class: 'card-icon' }, UI.icon('timer')),
-            UI.el('h2', { text: '开始计时' })
-          ]),
-          UI.el('span', { class: 'card-subtitle', text: '只填分类和开始时间也可以' })
-        ])
-      );
-      var now = new Date();
-      var defaultStart = U.normalizeTime(U.pad2(now.getHours()) + ':' + U.pad2(now.getMinutes()));
-      var cat = UI.el('input', {
-        class: 'input timer-category',
-        type: 'text',
-        placeholder: '分类，例如 学习',
-        autocomplete: 'off',
-        'aria-label': '计时分类'
-      });
-      var start = UI.el('input', {
-        class: 'input timer-start',
-        type: 'time',
-        step: '300',
-        value: defaultStart,
-        'aria-label': '计时开始时间'
-      });
-      var startTouched = false;
-      start.addEventListener('input', function () { startTouched = true; });
-      start.addEventListener('change', function () {
-        startTouched = true;
-        var normalized = start.value ? U.normalizeTime(start.value) : '';
-        if (normalized) start.value = normalized;
-      });
-      var desc = UI.el('input', {
-        class: 'input timer-desc-input',
-        type: 'text',
-        placeholder: '任务描述（可选）',
-        'aria-label': '计时任务描述'
-      });
-      var startButton = UI.el('button', { class: 'button button-primary', type: 'button' }, [
-        UI.icon('play'),
-        UI.el('span', { text: '开始计时' })
-      ]);
-      startButton.addEventListener('click', async function () {
-        if (!startTouched) {
-          var now = new Date();
-          start.value = U.normalizeTime(U.pad2(now.getHours()) + ':' + U.pad2(now.getMinutes()));
-        }
-        await app.startTimer({
-          category: cat.value,
-          startTime: start.value,
-          description: desc.value
-        });
-      });
-      var form = UI.el('div', { class: 'timer-form' }, [cat, start, desc, startButton]);
-      card.appendChild(form);
-      var hint = date === app.getTodayDate()
-        ? '计时以设备当前时间计算，开始日期为今天；刷新或关闭页面后仍会保留。'
-        : '开始计时会记录在今天（不是当前查看的日期）。';
-      card.appendChild(UI.el('p', { class: 'card-hint', text: hint }));
       return card;
     }
 
@@ -736,7 +596,6 @@
       if (saveButton) {
         saveButton.title = app.getTimer() ? '计时中，保存会被阻止' : '保存到每日 Markdown 文件';
       }
-      updateScheduleHint();
       updateSummary();
     }
 
@@ -745,9 +604,6 @@
     notesEl = UI.el('div', { class: 'today-notes' });
     view.appendChild(notesEl);
     renderNotes();
-
-    var timerNode = timerCard();
-    view.appendChild(timerNode);
 
     var grid = UI.el('div', { class: 'today-grid' });
     var main = UI.el('div', { class: 'today-main' });
@@ -765,16 +621,9 @@
     rootEl.appendChild(view);
     updateSummary();
 
-    function onTimerTick() {
-      var currentTimer = app.getTimer();
-      if (elapsedNode && currentTimer) {
-        elapsedNode.textContent = U.formatDuration(app.getTimerElapsedMinutes(currentTimer));
-      }
-    }
-
     return {
       destroy: function () {},
-      onTimerTick: onTimerTick,
+      onTimerTick: function () {},
       onThemeChange: function () { updateSummary(); },
       onSettingsChange: function () {
         if (entriesList) renderEntries();

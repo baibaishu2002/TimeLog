@@ -1,12 +1,12 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../util.js'));
+    module.exports = factory(require('../util.js'), require('./common.js'));
   } else {
     root.TL = root.TL || {};
     root.TL.storage = root.TL.storage || {};
-    root.TL.storage.appfs = factory(root.TL.util);
+    root.TL.storage.appfs = factory(root.TL.util, root.TL.storage.common);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (U) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (U, Common) {
   'use strict';
 
   var DB_NAME = 'timelog-appfs';
@@ -16,20 +16,9 @@
   var dbPromise = null;
 
   function splitPath(relPath) {
-    var parts = String(relPath || '')
-      .split('/')
-      .filter(function (part) { return part.length > 0; });
-    for (var i = 0; i < parts.length; i += 1) {
-      if (parts[i] === '.' || parts[i] === '..') throw new Error('非法文件路径');
-    }
+    var parts = Common.splitPath(relPath);
     if (!parts.length) throw new Error('文件路径为空');
     return parts;
-  }
-
-  function datePath(dateIso) {
-    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateIso || ''));
-    if (!match) throw new Error('非法日期');
-    return match[1] + '/' + match[2] + '/' + dateIso + '.md';
   }
 
   function normalizeError(error) {
@@ -159,31 +148,6 @@
       }
     }
 
-    async listDir(relDir) {
-      try {
-        var parts = String(relDir || '').split('/').filter(Boolean);
-        var prefix = parts.length ? parts.join('/') + '/' : '';
-        var db = await openDb();
-        var tx = db.transaction(DB_STORE, 'readonly');
-        var keys = await requestResult(tx.objectStore(DB_STORE).getAllKeys());
-        var entries = [];
-        var seen = new Set();
-        keys.forEach(function (key) {
-          if (String(key).indexOf(prefix) !== 0) return;
-          var rest = String(key).slice(prefix.length);
-          if (!rest) return;
-          var name = rest.split('/')[0];
-          if (!name || seen.has(name)) return;
-          seen.add(name);
-          entries.push({ name: name, kind: rest.indexOf('/') !== -1 ? 'directory' : 'file' });
-        });
-        return { ok: true, entries: entries };
-      } catch (error) {
-        var normalized = normalizeError(error);
-        return { ok: false, code: normalized.code, message: normalized.message, entries: [] };
-      }
-    }
-
     async ensurePermission() {
       return { ok: true, granted: true, permission: 'granted' };
     }
@@ -200,11 +164,11 @@
     }
 
     async readDate(dateIso) {
-      return this.readOptional(datePath(dateIso));
+      return this.readOptional(Common.datePath(dateIso));
     }
 
     async writeDate(dateIso, text) {
-      return this.write(datePath(dateIso), text);
+      return this.write(Common.datePath(dateIso), text);
     }
 
     status() {
@@ -278,29 +242,6 @@
       }
     }
 
-    async listDir(relDir) {
-      try {
-        var parts = String(relDir || '').split('/').filter(Boolean);
-        var prefix = LS_PREFIX + (parts.length ? parts.join('/') + '/' : '');
-        var entries = [];
-        var seen = new Set();
-        for (var i = 0; i < window.localStorage.length; i += 1) {
-          var key = window.localStorage.key(i);
-          if (!key || key.indexOf(prefix) !== 0) continue;
-          var rest = key.slice(prefix.length);
-          if (!rest) continue;
-          var name = rest.split('/')[0];
-          if (!name || seen.has(name)) continue;
-          seen.add(name);
-          entries.push({ name: name, kind: rest.indexOf('/') !== -1 ? 'directory' : 'file' });
-        }
-        return { ok: true, entries: entries };
-      } catch (error) {
-        var normalized = normalizeError(error);
-        return { ok: false, code: normalized.code, message: normalized.message, entries: [] };
-      }
-    }
-
     async ensurePermission() {
       return { ok: true, granted: true, permission: 'granted' };
     }
@@ -317,11 +258,11 @@
     }
 
     async readDate(dateIso) {
-      return this.readOptional(datePath(dateIso));
+      return this.readOptional(Common.datePath(dateIso));
     }
 
     async writeDate(dateIso, text) {
-      return this.write(datePath(dateIso), text);
+      return this.write(Common.datePath(dateIso), text);
     }
 
     status() {
@@ -367,10 +308,6 @@
   }
 
   return {
-    IndexedDbFileStorage: IndexedDbFileStorage,
-    LocalStorageFileStorage: LocalStorageFileStorage,
-    createAppFileStorage: createAppFileStorage,
-    datePath: datePath,
-    splitPath: splitPath
+    createAppFileStorage: createAppFileStorage
   };
 });

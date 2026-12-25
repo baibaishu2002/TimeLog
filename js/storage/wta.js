@@ -1,21 +1,15 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../util.js'));
+    module.exports = factory(require('../util.js'), require('./common.js'));
   } else {
     root.TL = root.TL || {};
     root.TL.storage = root.TL.storage || {};
-    root.TL.storage.wta = factory(root.TL.util);
+    root.TL.storage.wta = factory(root.TL.util, root.TL.storage.common);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (U) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (U, Common) {
   'use strict';
 
   var LIST_CACHE_MS = 5000;
-
-  function datePath(dateIso) {
-    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateIso || ''));
-    if (!match) throw new Error('非法日期');
-    return match[1] + '/' + match[2] + '/' + dateIso + '.md';
-  }
 
   function splitParent(relPath) {
     var parts = String(relPath || '')
@@ -332,11 +326,11 @@
     }
 
     async readDate(dateIso) {
-      return this.readOptional(datePath(dateIso));
+      return this.readOptional(Common.datePath(dateIso));
     }
 
     async writeDate(dateIso, text) {
-      return this.write(datePath(dateIso), text);
+      return this.write(Common.datePath(dateIso), text);
     }
 
     status() {
@@ -358,11 +352,6 @@
   }
 
   return {
-    WtaDirectoryStorage: WtaDirectoryStorage,
-    createWtaStorage: createWtaStorage,
-    datePath: datePath,
-    normalizeListResult: normalizeListResult,
-    normalizeGrant: normalizeGrant,
-    classifyError: classifyError
+    createWtaStorage: createWtaStorage
   };
 });

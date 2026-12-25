@@ -369,8 +369,6 @@
     serialize: serialize,
     recordFromParsed: recordFromParsed,
     groupEntries: groupEntries,
-    entryMinutes: entryMinutes,
-    normalizeEntries: normalizeEntries,
-    stripDurationSuffix: stripDurationSuffix
+    entryMinutes: entryMinutes
   };
 });

@@ -742,7 +742,6 @@
     bars: renderBars,
     line: renderLine,
     heatmap: renderHeatmap,
-    cleanup: cleanup,
-    shortDuration: shortDuration
+    cleanup: cleanup
   };
 })(typeof window !== 'undefined' ? window : globalThis);

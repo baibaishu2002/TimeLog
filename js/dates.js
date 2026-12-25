@@ -50,29 +50,6 @@
     return toISO(new Date(date.getFullYear(), date.getMonth(), date.getDate() + amount, 12, 0, 0, 0));
   }
 
-  function addMonths(iso, amount) {
-    var date = fromISO(iso);
-    if (!date) return null;
-    var year = date.getFullYear();
-    var month = date.getMonth() + amount;
-    var day = Math.min(date.getDate(), daysInMonth(year + Math.floor(month / 12), ((month % 12) + 12) % 12 + 1));
-    var target = new Date(year, month, 1, 12, 0, 0, 0);
-    return toISO(new Date(target.getFullYear(), target.getMonth(), day, 12, 0, 0, 0));
-  }
-
-  function addYears(iso, amount) {
-    var date = fromISO(iso);
-    if (!date) return null;
-    var year = date.getFullYear() + amount;
-    var month = date.getMonth();
-    var day = Math.min(date.getDate(), daysInMonth(year, month + 1));
-    return toISO(new Date(year, month, day, 12, 0, 0, 0));
-  }
-
-  function daysInMonth(year, month) {
-    return new Date(year, month, 0).getDate();
-  }
-
   function weekdayIndexMonday(iso) {
     var date = fromISO(iso);
     if (!date) return 0;
@@ -89,10 +66,6 @@
     var date = fromISO(iso);
     if (!date) return null;
     return addDays(iso, -weekdayIndexMonday(iso));
-  }
-
-  function weekEndISO(iso) {
-    return addDays(weekStartISO(iso), 6);
   }
 
   function datesBetween(startIso, endIso) {
@@ -196,29 +169,6 @@
     return yearDate ? yearDate.getFullYear() + '年' : '';
   }
 
-  function isFuture(iso, today) {
-    var base = today || todayISO();
-    return !!iso && iso > base;
-  }
-
-  function sameMonth(a, b) {
-    var da = fromISO(a);
-    var db = fromISO(b);
-    if (!da || !db) return false;
-    return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth();
-  }
-
-  function monthKey(iso) {
-    var date = fromISO(iso);
-    if (!date) return '';
-    return date.getFullYear() + '-' + pad(date.getMonth() + 1);
-  }
-
-  function monthLabel(iso) {
-    var date = fromISO(iso);
-    return date ? date.getMonth() + 1 + '月' : '';
-  }
-
   function pathForDate(dir, iso) {
     var text = String(iso || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return '';
@@ -226,36 +176,19 @@
     return [dir || '', parts[0], parts[1], text + '.md'].filter(Boolean).join('/');
   }
 
-  function dateFromPath(path) {
-    var match = /(^|\/)(\d{4}-\d{2}-\d{2})\.md$/.exec(String(path || ''));
-    return match ? match[2] : null;
-  }
-
   return {
-    WEEKDAYS: WEEKDAYS,
-    WEEKDAYS_SHORT: WEEKDAYS_SHORT,
-    toISO: toISO,
     todayISO: todayISO,
     fromISO: fromISO,
     addDays: addDays,
-    addMonths: addMonths,
-    addYears: addYears,
-    daysInMonth: daysInMonth,
     weekdayIndexMonday: weekdayIndexMonday,
     weekdayCN: weekdayCN,
     weekStartISO: weekStartISO,
-    weekEndISO: weekEndISO,
     datesBetween: datesBetween,
     rangeFor: rangeFor,
     shiftAnchor: shiftAnchor,
     formatDateCN: formatDateCN,
     formatShortDateCN: formatShortDateCN,
     formatRange: formatRange,
-    isFuture: isFuture,
-    sameMonth: sameMonth,
-    monthKey: monthKey,
-    monthLabel: monthLabel,
-    pathForDate: pathForDate,
-    dateFromPath: dateFromPath
+    pathForDate: pathForDate
   };
 });

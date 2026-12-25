@@ -33,7 +33,6 @@
 
   var memory = new Map();
   var persistenceErrorHandler = null;
-  var lastPersistenceError = null;
 
   function canUseStorage() {
     try {
@@ -49,10 +48,10 @@
   var storageAvailable = typeof window !== 'undefined' && canUseStorage();
 
   function notifyError(error) {
-    lastPersistenceError = error || new Error('本机存储不可用');
+    var normalized = error || new Error('本机存储不可用');
     if (typeof persistenceErrorHandler === 'function') {
       try {
-        persistenceErrorHandler(lastPersistenceError);
+        persistenceErrorHandler(normalized);
       } catch (ignored) {}
     }
   }
@@ -375,14 +374,7 @@
     persistenceErrorHandler = typeof handler === 'function' ? handler : null;
   }
 
-  function getLastPersistenceError() {
-    return lastPersistenceError;
-  }
-
   return {
-    SETTINGS_KEY: SETTINGS_KEY,
-    TIMER_KEY: TIMER_KEY,
-    CATEGORY_PALETTE: CATEGORY_PALETTE,
     defaultSettings: defaultSettings,
     sanitizeSettings: sanitizeSettings,
     loadSettings: loadSettings,
@@ -390,12 +382,9 @@
     nextCategoryColor: nextCategoryColor,
     colorForCategory: colorForCategory,
     blankDraft: blankDraft,
-    sanitizeDraft: sanitizeDraft,
     loadDraft: loadDraft,
     saveDraft: saveDraft,
-    removeDraft: removeDraft,
     moveDrafts: moveDrafts,
-    listDraftDates: listDraftDates,
     listPendingDates: listPendingDates,
     loadTimer: loadTimer,
     saveTimer: saveTimer,
@@ -403,7 +392,6 @@
     nextUid: nextUid,
     loadWtaDir: loadWtaDir,
     saveWtaDir: saveWtaDir,
-    setPersistenceErrorHandler: setPersistenceErrorHandler,
-    getLastPersistenceError: getLastPersistenceError
+    setPersistenceErrorHandler: setPersistenceErrorHandler
   };
 });

@@ -15,11 +15,12 @@
     storage: null,
     todayDate: '',
     selectedDate: '',
-    view: 'today',
+    view: 'timer',
     timer: null,
     draft: null,
     drafts: new Map(),
     review: { scope: 'day', anchor: '', pinnedName: null },
+    analysis: { tab: 'today' },
     banners: new Map(),
     currentView: null,
     effectiveTheme: 'light',
@@ -94,25 +95,35 @@
     state.review = Object.assign({}, state.review, patch || {});
   }
 
+  function getAnalysisState() {
+    return state.analysis;
+  }
+
+  function setAnalysisState(patch) {
+    state.analysis = Object.assign({}, state.analysis, patch || {});
+  }
+
+  function isDayEditorActive() {
+    return state.view === 'analysis' && state.analysis.tab === 'today';
+  }
+
   function getEffectiveTheme() {
     return state.effectiveTheme;
   }
 
   function updateDocumentTitle() {
-    var names = { today: '今日', review: '复盘', settings: '设置' };
-    document.title = '时间记录 · ' + (names[state.view] || '今日');
+    var names = { timer: '计时', analysis: '分析', settings: '设置' };
+    document.title = '时间记录 · ' + (names[state.view] || '计时');
   }
 
-  function tabButton(view, label, iconName) {
+  function tabButton(view, label) {
     var node = UI.el('button', {
       class: 'tab-button',
       type: 'button',
       dataset: { view: view },
+      text: label,
       'aria-label': label
-    }, [
-      UI.icon(iconName),
-      UI.el('span', { class: 'tab-label', text: label })
-    ]);
+    });
     node.addEventListener('click', function () {
       switchView(view, { push: true });
     });
@@ -120,76 +131,21 @@
   }
 
   function buildShell() {
-    var header = document.getElementById('app-header');
-    UI.clear(header);
-    var brand = UI.el('div', { class: 'brand' }, [
-      UI.el('span', { class: 'brand-mark' }, UI.icon('leaf')),
-      UI.el('div', { class: 'brand-text' }, [
-        UI.el('h1', { text: '时间记录' }),
-        UI.el('span', { text: '本地优先 · 每日 Markdown' })
-      ])
-    ]);
-    var topTabs = UI.el('nav', { class: 'top-tabs', attrs: { 'aria-label': '主导航' } }, [
-      tabButton('today', '今日', 'today'),
-      tabButton('review', '复盘', 'review'),
-      tabButton('settings', '设置', 'settings')
-    ]);
-    var timerChip = UI.el('div', { class: 'timer-chip-slot', id: 'timer-chip' });
-    header.appendChild(brand);
-    header.appendChild(topTabs);
-    header.appendChild(timerChip);
-
     var tabbar = document.getElementById('tabbar');
     UI.clear(tabbar);
-    tabbar.appendChild(tabButton('today', '今日', 'today'));
-    tabbar.appendChild(tabButton('review', '复盘', 'review'));
-    tabbar.appendChild(tabButton('settings', '设置', 'settings'));
-  }
-
-  function getTimerElapsedMinutes(timer) {
-    if (!timer) return 0;
-    var now = new Date();
-    var nowDate = D.todayISO(now);
-    var start = U.timeToMinutes(timer.startTime);
-    if (start === null) return 0;
-    var end;
-    if (nowDate > timer.startDate) {
-      end = U.TIME_MAX;
-    } else if (nowDate === timer.startDate) {
-      end = Math.min(U.TIME_MAX, now.getHours() * 60 + now.getMinutes());
-    } else {
-      end = start;
-    }
-    return Math.max(0, end - start);
-  }
-
-  function renderTimerChip() {
-    var slot = document.getElementById('timer-chip');
-    if (!slot) return;
-    UI.clear(slot);
-    if (!state.timer) return;
-    var timer = state.timer;
-    var button = UI.el('button', {
-      class: 'timer-chip',
-      type: 'button',
-      title: '查看计时开始日期'
-    }, [
-      UI.icon('timer'),
-      UI.el('span', { class: 'timer-chip-cat', text: timer.category }),
-      UI.el('span', { class: 'timer-chip-time', text: U.formatDuration(getTimerElapsedMinutes(timer)) })
-    ]);
-    button.addEventListener('click', function () {
-      openDate(timer.startDate);
-    });
-    slot.appendChild(button);
+    tabbar.appendChild(tabButton('timer', '计时'));
+    tabbar.appendChild(tabButton('analysis', '分析'));
+    tabbar.appendChild(tabButton('settings', '设置'));
   }
 
   function updateShell() {
     var buttons = document.querySelectorAll('.tab-button');
     for (var i = 0; i < buttons.length; i += 1) {
       buttons[i].classList.toggle('is-active', buttons[i].dataset.view === state.view);
+      if (buttons[i].dataset.view === 'timer') {
+        buttons[i].classList.toggle('has-running-timer', !!state.timer);
+      }
     }
-    renderTimerChip();
     updateDocumentTitle();
   }
 
@@ -273,8 +229,23 @@
 
   function commitSettings() {
     var sanitized = Store.sanitizeSettings(state.settings);
+    var existingById = new Map();
+    (Array.isArray(state.settings.categories) ? state.settings.categories : []).forEach(function (category) {
+      if (category && category.id && !existingById.has(category.id)) existingById.set(category.id, category);
+    });
+    var reused = new Set();
+    var categories = sanitized.categories.map(function (item) {
+      var existing = existingById.get(item.id);
+      if (existing && !reused.has(existing)) {
+        reused.add(existing);
+        existing.name = item.name;
+        existing.color = item.color;
+        return existing;
+      }
+      return item;
+    });
     state.settings.version = 1;
-    state.settings.categories = sanitized.categories;
+    state.settings.categories = categories;
     state.settings.writeBack = sanitized.writeBack;
     state.settings.theme = sanitized.theme;
     var saved = Store.saveSettings(state.settings);
@@ -446,6 +417,7 @@
     state.openSeq = seq;
     var previousDate = state.selectedDate;
     var previousView = state.view;
+    var previousTab = state.analysis.tab;
     state.selectedDate = date;
     var draft;
     try {
@@ -458,18 +430,17 @@
     }
     if (seq !== state.openSeq) return;
     state.draft = draft;
-    // 读取文件期间用户可能已经切换视图；此时不要强行把界面拉回今日。
+    // 读取文件期间用户可能已经切换视图；此时不要强行把界面拉回今日详细。
     if (state.view !== previousView) return;
-    if (state.view !== 'today') {
-      state.view = 'today';
-      if (opts.push !== false) pushViewHistory('today');
-      mountCurrentView();
-    } else {
-      mountCurrentView();
+    state.analysis.tab = 'today';
+    if (state.view !== 'analysis') {
+      state.view = 'analysis';
+      if (opts.push !== false) pushViewHistory('analysis');
     }
+    mountCurrentView();
     updateShell();
     renderBanners();
-    if (previousDate !== date || previousView !== state.view) {
+    if (previousDate !== date || previousView !== state.view || previousTab !== 'today') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
@@ -490,7 +461,7 @@
   }
 
   function switchView(view, options) {
-    if (['today', 'review', 'settings'].indexOf(view) === -1) return;
+    if (['timer', 'analysis', 'settings'].indexOf(view) === -1) return;
     var opts = options || {};
     if (state.view === view) return;
     if (UI.isModalOpen()) UI.closeModal();
@@ -511,12 +482,12 @@
     var viewRoot = document.getElementById('view-root');
     if (!viewRoot) return;
     UI.clear(viewRoot);
-    if (state.view === 'review' && TL.views && TL.views.review) {
-      state.currentView = TL.views.review.mount(viewRoot);
+    if (state.view === 'analysis' && TL.views && TL.views.analysis) {
+      state.currentView = TL.views.analysis.mount(viewRoot);
     } else if (state.view === 'settings' && TL.views && TL.views.settings) {
       state.currentView = TL.views.settings.mount(viewRoot);
-    } else if (TL.views && TL.views.today) {
-      state.currentView = TL.views.today.mount(viewRoot);
+    } else if (TL.views && TL.views.timer) {
+      state.currentView = TL.views.timer.mount(viewRoot);
     }
     updateShell();
   }
@@ -540,6 +511,36 @@
     return draft;
   }
 
+  function getDraftForDate(date) {
+    var target = date || state.selectedDate;
+    var dirId = getDirId();
+    var cached = state.drafts.get(target);
+    if (cached && cached.__dirId === dirId) return cached;
+    if (target === state.selectedDate && state.draft && state.draft.__dirId === dirId) return state.draft;
+    return null;
+  }
+
+  function ensureDraftForDate(date) {
+    return ensureDraft(date);
+  }
+
+  function updateDraftForDate(date, mutator, options) {
+    var target = date || state.selectedDate;
+    var opts = options || {};
+    var draft = getDraftForDate(target);
+    if (!draft) return null;
+    if (typeof mutator === 'function') mutator(draft);
+    if (opts.dirty !== false) {
+      draft.dirty = true;
+      draft.updatedAt = Date.now();
+    }
+    if (opts.persist !== false) {
+      Store.saveDraft(getDirId(), draft);
+    }
+    if (target === state.selectedDate) state.draft = draft;
+    return draft;
+  }
+
   function reloadExternal(date) {
     return Storage.readDate(date).then(function (fileResult) {
       var draft;
@@ -558,7 +559,7 @@
       if (date === state.selectedDate) state.draft = draft;
       Store.saveDraft(getDirId(), draft);
       clearReviewCacheForDate(date);
-      if (state.view === 'today') refreshView();
+      if (isDayEditorActive()) refreshView();
       updateShell();
       UI.showToast(fileResult.exists ? '已重新读取外部文件' : '外部文件已不存在，已载入空白记录', { type: 'info' });
       return draft;
@@ -594,7 +595,7 @@
                 }
                 refreshStorageStatus();
                 refreshPendingBanners();
-                if (state.view === 'today' || state.view === 'settings') refreshView();
+                if (isDayEditorActive() || state.view === 'settings' || state.view === 'timer') refreshView();
                 UI.showToast('数据文件夹已就绪，请再次保存', { type: 'success' });
                 return true;
               }
@@ -688,7 +689,7 @@
         if (conflictChoice === 'keep') {
           draft.forceOverwrite = true;
           Store.saveDraft(getDirId(), draft);
-          if (state.view === 'today') refreshView();
+          if (isDayEditorActive()) refreshView();
           UI.showToast('已保留当前编辑；再次保存时将确认覆盖外部修改', { type: 'warning' });
         }
         return;
@@ -770,7 +771,7 @@
     } else {
       UI.showToast('已保存到 ' + D.pathForDate('', draft.date), { type: 'success' });
     }
-    if (state.view === 'today') refreshView();
+    if (isDayEditorActive()) refreshView();
     updateShell();
   }
 
@@ -859,8 +860,7 @@
       state.draft.__dirId = getDirId();
       state.drafts.set(state.selectedDate, state.draft);
     }
-    if (state.view === 'today') refreshView();
-    else if (state.view === 'settings') refreshView();
+    if (isDayEditorActive() || state.view === 'settings' || state.view === 'timer') refreshView();
     updateShell();
     var name = getStorage().dirName || '数据文件夹';
     UI.showToast('已选择数据文件夹：' + name + (result.migrated ? '，已迁移 ' + result.migrated + ' 个本机草稿' : ''), { type: 'success' });
@@ -924,9 +924,9 @@
       return false;
     }
     state.timer = timer;
-    if (state.view !== 'today') {
-      state.view = 'today';
-      pushViewHistory('today');
+    if (state.view !== 'timer') {
+      state.view = 'timer';
+      pushViewHistory('timer');
     }
     mountCurrentView();
     updateShell();
@@ -939,6 +939,43 @@
     if (state.startingTimer) return Promise.resolve(false);
     state.startingTimer = true;
     return startTimerInner(input).finally(function () {
+      state.startingTimer = false;
+    });
+  }
+
+  async function updateTimerInner(input) {
+    if (!state.timer) return false;
+    var category = U.trimOrEmpty(input.category);
+    if (!category) {
+      UI.showToast('请填写计时分类', { type: 'error' });
+      return false;
+    }
+    var ensured = ensureCategory(category);
+    if (ensured && ensured.added) UI.showToast('已添加分类「' + category + '」', { type: 'info' });
+    var timer = Object.assign({}, state.timer, {
+      category: category,
+      description: String(input.description || '').replace(/[\r\n]+/g, ' ').trim()
+    });
+    var saved = Store.saveTimer(timer);
+    if (!saved) {
+      await UI.showModal({
+        title: '无法修改计时',
+        message: '本机存储不可用，计时状态无法安全保留，请先解决存储问题。',
+        tone: 'danger',
+        actions: [{ label: '知道了', value: true, style: 'primary' }]
+      });
+      return false;
+    }
+    state.timer = timer;
+    if (state.view === 'timer') refreshView();
+    updateShell();
+    return true;
+  }
+
+  function updateTimer(input) {
+    if (state.startingTimer) return Promise.resolve(false);
+    state.startingTimer = true;
+    return updateTimerInner(input).finally(function () {
       state.startingTimer = false;
     });
   }
@@ -1017,8 +1054,8 @@
       updateShell();
 
       if (!opts.silent) {
-        if (state.view === 'today') refreshView();
-        if (timerDirId === getDirId() && state.selectedDate === timer.startDate && state.view === 'today') {
+        if (state.view === 'timer' || isDayEditorActive()) refreshView();
+        if (timerDirId === getDirId() && state.selectedDate === timer.startDate && state.view === 'timer') {
           UI.showToast(auto ? '计时已按开始日期 23:55 截断，记录尚未保存' : '计时已结束，记录已加入本机草稿', {
             type: auto ? 'warning' : 'success'
           });
@@ -1079,13 +1116,13 @@
         var followUp = null;
         if (state.selectedDate === previousToday) {
           state.selectedDate = today;
-          if (state.view === 'today') {
+          if (isDayEditorActive()) {
             followUp = openDate(today, { push: false });
           } else {
             followUp = ensureDraft(today, { force: true });
           }
         }
-        if (state.view === 'review' && state.currentView && typeof state.currentView.onDateChange === 'function') {
+        if (state.view === 'analysis' && state.analysis.tab === 'review' && state.currentView && typeof state.currentView.onDateChange === 'function') {
           state.currentView.onDateChange();
         }
         return followUp;
@@ -1131,7 +1168,7 @@
     }
     state.modalHistory = false;
     var nextView = event.state && event.state.tlView;
-    if (nextView && ['today', 'review', 'settings'].indexOf(nextView) !== -1 && nextView !== state.view) {
+    if (nextView && ['timer', 'analysis', 'settings'].indexOf(nextView) !== -1 && nextView !== state.view) {
       state.view = nextView;
       mountCurrentView();
       updateShell();
@@ -1163,7 +1200,7 @@
     }
 
     try {
-      history.replaceState({ tlView: 'today' }, '');
+      history.replaceState({ tlView: 'timer' }, '');
     } catch (error) {}
 
     try {
@@ -1247,41 +1284,39 @@
   }
 
   TL.app = {
-    init: init,
     getSettings: getSettings,
     commitSettings: commitSettings,
     setTheme: setTheme,
     ensureCategory: ensureCategory,
     getCategoryColor: getCategoryColor,
     getStorage: getStorage,
-    getDirId: getDirId,
     refreshStorageStatus: refreshStorageStatus,
     getDraft: getDraft,
     getSelectedDate: getSelectedDate,
     getTodayDate: getTodayDate,
     getTimer: getTimer,
-    getTimerElapsedMinutes: getTimerElapsedMinutes,
     getEffectiveTheme: getEffectiveTheme,
     getReviewState: getReviewState,
     setReviewState: setReviewState,
+    getAnalysisState: getAnalysisState,
+    setAnalysisState: setAnalysisState,
     openDate: openDate,
     stepDate: stepDate,
     goToday: goToday,
     switchView: switchView,
     refreshView: refreshView,
     updateDraft: updateDraft,
+    getDraftForDate: getDraftForDate,
+    ensureDraftForDate: ensureDraftForDate,
+    updateDraftForDate: updateDraftForDate,
     saveCurrent: saveCurrent,
     startTimer: startTimer,
+    updateTimer: updateTimer,
     finalizeTimer: finalizeTimer,
     pickDirectory: pickDirectory,
     showStorageDialog: showStorageDialog,
     getSavedRecord: getSavedRecord,
-    clearReviewCache: clearReviewCache,
-    invalidateReviewDate: clearReviewCacheForDate,
     refreshPendingBanners: refreshPendingBanners,
-    setBanner: setBanner,
-    clearBanner: clearBanner,
-    setBannerImmediate: setBanner,
     onModalOpened: onModalOpened,
     onModalClosed: onModalClosed
   };

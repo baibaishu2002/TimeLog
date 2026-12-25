@@ -1,34 +1,18 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../util.js'));
+    module.exports = factory(require('../util.js'), require('./common.js'));
   } else {
     root.TL = root.TL || {};
     root.TL.storage = root.TL.storage || {};
-    root.TL.storage.handle = factory(root.TL.util);
+    root.TL.storage.handle = factory(root.TL.util, root.TL.storage.common);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (U) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (U, Common) {
   'use strict';
 
   var DB_NAME = 'timelog-db';
   var DB_STORE = 'kv';
   var FSA_HANDLE_KEY = 'fsaRoot';
   var dbPromise = null;
-
-  function splitPath(relPath) {
-    var parts = String(relPath || '')
-      .split('/')
-      .filter(function (part) { return part.length > 0; });
-    for (var i = 0; i < parts.length; i += 1) {
-      if (parts[i] === '.' || parts[i] === '..') throw new Error('非法文件路径');
-    }
-    return parts;
-  }
-
-  function datePath(dateIso) {
-    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateIso || ''));
-    if (!match) throw new Error('非法日期');
-    return match[1] + '/' + match[2] + '/' + dateIso + '.md';
-  }
 
   function normalizeFsError(error) {
     var name = error && error.name ? error.name : '';
@@ -154,7 +138,7 @@
     async readOptional(relPath) {
       var parts;
       try {
-        parts = splitPath(relPath);
+        parts = Common.splitPath(relPath);
       } catch (error) {
         return { ok: false, exists: false, code: 'bad-path', message: error.message };
       }
@@ -190,7 +174,7 @@
     async write(relPath, text) {
       var parts;
       try {
-        parts = splitPath(relPath);
+        parts = Common.splitPath(relPath);
       } catch (error) {
         return { ok: false, code: 'bad-path', message: error.message };
       }
@@ -216,39 +200,12 @@
       }
     }
 
-    async listDir(relDir) {
-      var parts;
-      try {
-        parts = splitPath(relDir);
-      } catch (error) {
-        return { ok: false, code: 'bad-path', message: error.message, entries: [] };
-      }
-      try {
-        var dir = await this._getDirectory(parts, false);
-        var entries = [];
-        if (typeof dir.values === 'function') {
-          for await (var handle of dir.values()) {
-            entries.push({ name: handle.name, kind: handle.kind || 'file' });
-          }
-        } else if (typeof dir.entries === 'function') {
-          for await (var pair of dir.entries()) {
-            entries.push({ name: pair[0], kind: pair[1] && pair[1].kind ? pair[1].kind : 'file' });
-          }
-        }
-        return { ok: true, entries: entries };
-      } catch (error) {
-        var normalized = normalizeFsError(error);
-        if (normalized.notFound) return { ok: true, entries: [], exists: false };
-        return { ok: false, code: normalized.code, message: normalized.message, entries: [] };
-      }
-    }
-
     async readDate(dateIso) {
-      return this.readOptional(datePath(dateIso));
+      return this.readOptional(Common.datePath(dateIso));
     }
 
     async writeDate(dateIso, text) {
-      return this.write(datePath(dateIso), text);
+      return this.write(Common.datePath(dateIso), text);
     }
 
     status() {
@@ -387,11 +344,8 @@
   }
 
   return {
-    HandleDirectoryStorage: HandleDirectoryStorage,
     restoreFsaStorage: restoreFsaStorage,
     pickFsaStorage: pickFsaStorage,
-    createOpfsStorage: createOpfsStorage,
-    datePath: datePath,
-    splitPath: splitPath
+    createOpfsStorage: createOpfsStorage
   };
 });

@@ -222,7 +222,6 @@
   }
 
   return {
-    prepareRecord: prepareRecord,
     validateRecord: validateRecord
   };
 });

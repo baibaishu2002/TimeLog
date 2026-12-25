@@ -191,12 +191,6 @@
     return isBlank(value) ? '' : String(value).trim();
   }
 
-  function clampNumber(value, min, max, fallback) {
-    var number = Number(value);
-    if (!Number.isFinite(number)) return fallback;
-    return clamp(number, min, max);
-  }
-
   function normalizeHexColor(value, fallback) {
     if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) {
       return value.toLowerCase();
@@ -224,24 +218,11 @@
     };
   }
 
-  function sum(values) {
-    var total = 0;
-    for (var i = 0; i < values.length; i += 1) {
-      var value = Number(values[i]);
-      if (Number.isFinite(value)) total += value;
-    }
-    return total;
-  }
-
   return {
     TIME_MAX: TIME_MAX,
-    TIME_MINUTES_MAX: TIME_MINUTES_MAX,
     pad2: pad2,
-    clamp: clamp,
-    parseTime: parseTime,
     formatTime: formatTime,
     formatAverageTime: formatAverageTime,
-    round5: round5,
     normalizeTime: normalizeTime,
     timeToMinutes: timeToMinutes,
     minutesBetween: minutesBetween,
@@ -251,15 +232,11 @@
     hashText: hashText,
     uuid: uuid,
     formatUid: formatUid,
-    uidToDate: uidToDate,
     nextUid: nextUid,
     normalizeText: normalizeText,
-    isBlank: isBlank,
     trimOrEmpty: trimOrEmpty,
-    clampNumber: clampNumber,
     normalizeHexColor: normalizeHexColor,
     escapeMermaidName: escapeMermaidName,
-    debounce: debounce,
-    sum: sum
+    debounce: debounce
   };
 });

@@ -13,20 +13,9 @@
   }
 
   function groupCategories(entries) {
-    var map = new Map();
-    var result = [];
-    for (var i = 0; i < (entries || []).length; i += 1) {
-      var entry = entries[i];
-      var name = U.trimOrEmpty(entry.category);
-      if (!name) continue;
-      if (!map.has(name)) {
-        var item = { name: name, minutes: 0 };
-        map.set(name, item);
-        result.push(item);
-      }
-      map.get(name).minutes += Math.max(0, M.entryMinutes(entry));
-    }
-    return result;
+    return M.groupEntries(entries || []).map(function (group) {
+      return { name: group.category, minutes: group.minutes };
+    });
   }
 
   function buildDayStats(iso, record, today) {
@@ -162,10 +151,8 @@
   }
 
   return {
-    buildDayStats: buildDayStats,
     buildRows: buildRows,
     aggregateRows: aggregateRows,
-    monthlySummary: monthlySummary,
-    groupCategories: groupCategories
+    monthlySummary: monthlySummary
   };
 });

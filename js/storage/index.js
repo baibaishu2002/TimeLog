@@ -364,40 +364,10 @@
     return state.adapter.writeDate(dateIso, text);
   }
 
-  function setWarning(message) {
-    state.warning = message || '';
-  }
-
-  function setError(message) {
-    state.error = message || '';
-  }
-
-  var api = {
-    UNSELECTED_FSA: UNSELECTED_FSA,
-    UNSELECTED_WTA: UNSELECTED_WTA,
-    UNSELECTED_NONE: UNSELECTED_NONE,
-    init: init,
-    pickDirectory: pickDirectory,
-    ensureReady: ensureReady,
-    readDate: readDate,
-    writeDate: writeDate,
-    getStatus: copyState,
-    setWarning: setWarning,
-    setError: setError,
-    isUnselected: isUnselected
-  };
-
   TL.storage.init = init;
   TL.storage.pickDirectory = pickDirectory;
   TL.storage.ensureReady = ensureReady;
   TL.storage.readDate = readDate;
   TL.storage.writeDate = writeDate;
   TL.storage.getStatus = copyState;
-  TL.storage.setWarning = setWarning;
-  TL.storage.setError = setError;
-  TL.storage.isUnselected = isUnselected;
-  TL.storage.UNSELECTED_FSA = UNSELECTED_FSA;
-  TL.storage.UNSELECTED_WTA = UNSELECTED_WTA;
-  TL.storage.UNSELECTED_NONE = UNSELECTED_NONE;
-  TL.storage.api = api;
 })(typeof window !== 'undefined' ? window : globalThis);
