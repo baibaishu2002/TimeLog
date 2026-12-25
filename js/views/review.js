@@ -1,0 +1,626 @@
+(function (root) {
+  'use strict';
+
+  var TL = root.TL = root.TL || {};
+  TL.views = TL.views || {};
+  var UI = TL.ui;
+  var U = TL.util;
+  var D = TL.dates;
+  var S = TL.stats;
+
+  function cssVar(name, fallback) {
+    try {
+      var value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return value || fallback;
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function mapLimit(items, limit, worker) {
+    var index = 0;
+    var workers = [];
+    var count = Math.min(limit, items.length);
+    for (var i = 0; i < count; i += 1) {
+      workers.push((async function () {
+        while (true) {
+          var next = index;
+          index += 1;
+          if (next >= items.length) return;
+          await worker(items[next], next);
+        }
+      })());
+    }
+    return Promise.all(workers);
+  }
+
+  function reviewView(rootEl) {
+    var app = TL.app;
+    var saved = app.getReviewState();
+    var today = app.getTodayDate();
+    var scope = saved.scope || 'day';
+    var anchor = saved.anchor || today;
+    var pinnedName = saved.pinnedName || null;
+    var requestSeq = 0;
+    var loading = false;
+    var contentEl = null;
+    var toolbarEl = null;
+    var rangeInfo = null;
+    var data = null;
+    var chartNodes = [];
+    var destroyed = false;
+
+    var view = UI.el('section', { class: 'view review-view' });
+    var headerEl = UI.el('div', { class: 'review-header' });
+    var content = UI.el('div', { class: 'review-content' });
+    contentEl = content;
+    view.appendChild(headerEl);
+    view.appendChild(content);
+
+    function setReviewState() {
+      app.setReviewState({ scope: scope, anchor: anchor, pinnedName: pinnedName });
+    }
+
+    function range() {
+      return D.rangeFor(scope, anchor);
+    }
+
+    function renderHeader() {
+      UI.clear(headerEl);
+      var currentRange = range();
+      rangeInfo = {
+        range: currentRange,
+        label: D.formatRange(scope, currentRange)
+      };
+      var scopeSwitch = UI.el('div', { class: 'segmented', attrs: { 'aria-label': '复盘范围' } });
+      [
+        { value: 'day', label: '日' },
+        { value: 'week', label: '周' },
+        { value: 'month', label: '月' },
+        { value: 'year', label: '年' }
+      ].forEach(function (item) {
+        var button = UI.el('button', {
+          class: 'segmented-button' + (scope === item.value ? ' is-active' : ''),
+          type: 'button',
+          text: item.label,
+          'aria-pressed': scope === item.value ? 'true' : 'false'
+        });
+        button.addEventListener('click', function () {
+          if (scope === item.value) return;
+          scope = item.value;
+          anchor = app.getTodayDate();
+          pinnedName = null;
+          setReviewState();
+          renderHeader();
+          loadData();
+        });
+        scopeSwitch.appendChild(button);
+      });
+
+      var prev = UI.el('button', {
+        class: 'icon-button date-arrow',
+        type: 'button',
+        'aria-label': '上一' + ({ day: '天', week: '周', month: '月', year: '年' }[scope])
+      }, UI.icon('chevronLeft'));
+      prev.addEventListener('click', function () {
+        anchor = D.shiftAnchor(scope, anchor, -1);
+        setReviewState();
+        renderHeader();
+        loadData();
+      });
+      var next = UI.el('button', {
+        class: 'icon-button date-arrow',
+        type: 'button',
+        'aria-label': '下一' + ({ day: '天', week: '周', month: '月', year: '年' }[scope])
+      }, UI.icon('chevronRight'));
+      next.addEventListener('click', function () {
+        anchor = D.shiftAnchor(scope, anchor, 1);
+        setReviewState();
+        renderHeader();
+        loadData();
+      });
+      var todayButton = UI.el('button', { class: 'button button-secondary button-small', type: 'button', text: '今天' });
+      todayButton.addEventListener('click', function () {
+        anchor = app.getTodayDate();
+        setReviewState();
+        renderHeader();
+        loadData();
+      });
+
+      headerEl.appendChild(
+        UI.el('div', { class: 'review-toolbar' }, [
+          scopeSwitch,
+          UI.el('div', { class: 'review-range' }, [
+            prev,
+            UI.el('div', { class: 'review-range-text', text: rangeInfo.label }),
+            next
+          ]),
+          todayButton
+        ])
+      );
+    }
+
+    function metricCard(label, value, hint, tone) {
+      return UI.el('div', { class: 'metric-card' + (tone ? ' metric-' + tone : '') }, [
+        UI.el('span', { class: 'metric-label', text: label }),
+        UI.el('strong', { class: 'metric-value', text: value }),
+        hint ? UI.el('span', { class: 'metric-hint', text: hint }) : null
+      ]);
+    }
+
+    function metricsForDay(row) {
+      var grid = UI.el('div', { class: 'metrics-grid metrics-day' });
+      if (row.future) {
+        grid.appendChild(metricCard('日期状态', '未来日期', '不计入复盘统计'));
+        return grid;
+      }
+      grid.appendChild(metricCard('记录总时长', U.formatDuration(row.recorded), row.entryCount + ' 条'));
+      grid.appendChild(metricCard('条数', String(row.entryCount), '已保存条目'));
+      grid.appendChild(metricCard(
+        '未记录',
+        row.unrecorded === null ? '—' : U.formatDuration(row.unrecorded),
+        row.span === null ? '作息不完整' : ''
+      ));
+      grid.appendChild(metricCard(
+        '起床 / 入睡',
+        (row.wake || '—') + ' / ' + (row.sleep || '—'),
+        row.span === null && row.wake && row.sleep ? '入睡早于起床' : ''
+      ));
+      grid.appendChild(metricCard(
+        '记录覆盖率',
+        U.formatPercent(row.coverage),
+        row.span === null ? '无法计算' : row.span === 0 ? '起床与入睡相同' : ''
+      ));
+      return grid;
+    }
+
+    function metricsForRange(stats) {
+      var grid = UI.el('div', { class: 'metrics-grid' });
+      grid.appendChild(metricCard(
+        '总时长',
+        U.formatDuration(stats.totalRecorded),
+        stats.recordDays ? stats.recordDays + ' 天参与统计' : '暂无记录'
+      ));
+      grid.appendChild(metricCard(
+        '记录覆盖率',
+        U.formatPercent(stats.coverage),
+        stats.coverage === null ? '无有效作息跨度' : ''
+      ));
+      grid.appendChild(metricCard(
+        '记录天数',
+        stats.recordDays + ' 天',
+        '有作息或条目'
+      ));
+      var avgText = (U.formatAverageTime(stats.avgWake) || '—') + ' / ' + (U.formatAverageTime(stats.avgSleep) || '—');
+      if (stats.avgWake === null && stats.avgSleep === null) avgText = '—';
+      grid.appendChild(metricCard(
+        '平均作息',
+        avgText,
+        stats.avgExcludedDays > 0 ? stats.avgExcludedDays + ' 天未参与平均' : '起床 / 入睡'
+      ));
+      return grid;
+    }
+
+    function chartCard(title, hint, bodyNode, extraClass) {
+      return UI.el('section', { class: 'card chart-card' + (extraClass ? ' ' + extraClass : '') }, [
+        UI.el('div', { class: 'card-heading' }, [
+          UI.el('div', { class: 'card-title' }, [
+            UI.el('span', { class: 'card-icon' }, UI.icon('review')),
+            UI.el('h2', { text: title })
+          ]),
+          hint ? UI.el('span', { class: 'card-subtitle', text: hint }) : null
+        ]),
+        bodyNode
+      ]);
+    }
+
+    function buildPieData() {
+      var categories;
+      var unrecorded = null;
+      var hasUnrecorded = false;
+      if (scope === 'day') {
+        var row = data.rows[0];
+        if (!row || row.future || !row.hasData) {
+          categories = [];
+        } else {
+          categories = row.categories.slice();
+          unrecorded = row.unrecorded;
+          hasUnrecorded = row.span !== null;
+        }
+      } else {
+        categories = data.stats.categories.slice();
+        unrecorded = data.stats.unrecordedTotal;
+        hasUnrecorded = data.stats.hasUnrecorded;
+      }
+      categories.sort(function (a, b) { return b.minutes - a.minutes; });
+      var items = categories.map(function (category) {
+        return {
+          name: category.name,
+          minutes: category.minutes,
+          color: app.getCategoryColor(category.name)
+        };
+      });
+      if (hasUnrecorded && unrecorded > 0) {
+        items.push({
+          name: '未记录',
+          minutes: unrecorded,
+          color: cssVar('--chart-unrecorded', '#a8b2aa')
+        });
+      }
+      return items;
+    }
+
+    function labelForDate(date) {
+      if (scope === 'week') return D.weekdayCN(date, true);
+      if (scope === 'month') return String(D.fromISO(date).getDate());
+      return D.formatShortDateCN(date, false);
+    }
+
+    function titleForDate(date) {
+      return D.formatDateCN(date);
+    }
+
+    function dailyBarItems() {
+      return data.rows.map(function (row) {
+        return {
+          label: labelForDate(row.date),
+          title: titleForDate(row.date),
+          minutes: row.recorded,
+          date: row.date,
+          future: row.future,
+          muted: !row.hasData && !row.future
+        };
+      });
+    }
+
+    function dailyLineItems() {
+      return data.rows.map(function (row) {
+        return {
+          label: labelForDate(row.date),
+          title: titleForDate(row.date),
+          wake: row.future ? null : row.wakeMinutes,
+          sleep: row.future ? null : row.sleepMinutes,
+          date: row.date
+        };
+      });
+    }
+
+    function monthlyBarItems() {
+      return data.monthly.map(function (entry) {
+        var monthStart = data.range.start.slice(0, 4) + '-' + U.pad2(entry.month) + '-01';
+        var future = monthStart > app.getTodayDate();
+        return {
+          label: entry.month + '月',
+          title: data.range.start.slice(0, 4) + '年' + entry.month + '月',
+          minutes: entry.stats.totalRecorded,
+          future: future,
+          muted: !future && entry.stats.recordDays === 0
+        };
+      });
+    }
+
+    function monthlyLineItems() {
+      var year = data.range.start.slice(0, 4);
+      return data.monthly.map(function (entry) {
+        return {
+          label: entry.month + '月',
+          title: year + '年' + entry.month + '月',
+          wake: entry.stats.avgWake,
+          sleep: entry.stats.avgSleep
+        };
+      });
+    }
+
+    function openDay(date) {
+      scope = 'day';
+      anchor = date;
+      pinnedName = null;
+      setReviewState();
+      renderHeader();
+      loadData();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderCharts() {
+      chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
+      chartNodes = [];
+      if (!data) return;
+      var pieNode = document.getElementById('review-pie');
+      var pieItems = buildPieData();
+      if (pieNode) {
+        chartNodes.push(pieNode);
+        TL.charts.donut(pieNode, {
+          items: pieItems,
+          centerLabel: '合计',
+          emptyText: '该范围暂无已保存记录',
+          ariaLabel: rangeInfo.label + ' 分类时长环形图'
+        }, {
+          pinnedName: pieItems.some(function (item) { return item.name === pinnedName; }) ? pinnedName : null,
+          onPin: function (name) {
+            pinnedName = name;
+            setReviewState();
+          }
+        });
+      }
+      if (scope === 'week' || scope === 'month') {
+        var barNode = document.getElementById('review-bars');
+        if (barNode) {
+          chartNodes.push(barNode);
+          TL.charts.bars(barNode, {
+            items: dailyBarItems(),
+            ariaLabel: rangeInfo.label + ' 每日记录时长柱状图',
+            emptyText: '该范围暂无已保存记录'
+          }, {
+            selectable: true,
+            minWidth: scope === 'month' ? 560 : 0,
+            onSelect: openDay
+          });
+        }
+        var lineNode = document.getElementById('review-line');
+        if (lineNode) {
+          chartNodes.push(lineNode);
+          TL.charts.line(lineNode, {
+            items: dailyLineItems(),
+            ariaLabel: rangeInfo.label + ' 每日作息折线图',
+            emptyText: '该范围暂无有效作息记录'
+          }, { minWidth: scope === 'month' ? 560 : 0 });
+        }
+      } else if (scope === 'year') {
+        var yearBars = document.getElementById('review-bars');
+        if (yearBars) {
+          chartNodes.push(yearBars);
+          TL.charts.bars(yearBars, {
+            items: monthlyBarItems(),
+            ariaLabel: rangeInfo.label + ' 每月记录时长柱状图',
+            emptyText: '该年度暂无已保存记录'
+          }, { selectable: false });
+        }
+        var yearLine = document.getElementById('review-line');
+        if (yearLine) {
+          chartNodes.push(yearLine);
+          TL.charts.line(yearLine, {
+            items: monthlyLineItems(),
+            ariaLabel: rangeInfo.label + ' 每月平均作息折线图',
+            emptyText: '该年度暂无有效作息记录'
+          }, {});
+        }
+        var heatNode = document.getElementById('review-heatmap');
+        if (heatNode) {
+          chartNodes.push(heatNode);
+          TL.charts.heatmap(heatNode, {
+            items: data.rows.map(function (row) {
+              return { date: row.date, minutes: row.recorded, future: row.future };
+            }),
+            ariaLabel: rangeInfo.label + ' 每日记录时长热力图'
+          }, { year: Number(data.range.start.slice(0, 4)) });
+        }
+      }
+    }
+
+    function renderContent() {
+      UI.clear(contentEl);
+      chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
+      chartNodes = [];
+      if (!data) return;
+
+      var topNotes = [];
+      if (data.errors.length) {
+        var errorNote = UI.el('div', { class: 'note note-error' }, [
+          UI.el('span', { class: 'note-icon' }, UI.icon('alert')),
+          UI.el('div', { class: 'note-body' }, [
+            UI.el('p', {
+              class: 'note-text',
+              text: '有 ' + data.errors.length + ' 个日期的文件读取失败，统计结果可能不完整。'
+            })
+          ])
+        ]);
+        var errorDetail = UI.el('button', { class: 'note-action', type: 'button', text: '详情' });
+        errorDetail.addEventListener('click', function () {
+          UI.showModal({
+            title: '文件读取失败',
+            message: '以下日期的文件未能读取：',
+            details: data.errors.slice(0, 60).map(function (error) {
+              return error.date + '：' + (error.message || error.code || '未知错误');
+            }),
+            actions: [{ label: '知道了', value: true, style: 'primary' }]
+          });
+        });
+        errorNote.querySelector('.note-body').appendChild(errorDetail);
+        topNotes.push(errorNote);
+      }
+      if (data.warnings > 0) {
+        topNotes.push(
+          UI.el('div', { class: 'note note-info' }, [
+            UI.el('span', { class: 'note-icon' }, UI.icon('alert')),
+            UI.el('div', { class: 'note-body' }, [
+              UI.el('p', { class: 'note-text', text: '有 ' + data.warnings + ' 条文件格式提示，图表按可识别内容统计。' })
+            ])
+          ])
+        );
+      }
+      if (!data.records.size) {
+        topNotes.push(
+          UI.el('div', { class: 'note note-info' }, [
+            UI.el('span', { class: 'note-icon' }, UI.icon('clock')),
+            UI.el('div', { class: 'note-body' }, [
+              UI.el('p', { class: 'note-text', text: '该范围暂无已保存的每日文件。复盘不会读取「今日」里未保存的草稿。' })
+            ])
+          ])
+        );
+      }
+      topNotes.forEach(function (note) { contentEl.appendChild(note); });
+
+      if (scope === 'day') {
+        var row = data.rows[0];
+        contentEl.appendChild(metricsForDay(row));
+        var pieBody = UI.el('div', { class: 'chart-container', id: 'review-pie' });
+        var pieCard = chartCard('分类分布', row.future ? '未来日期' : '包含未记录', pieBody, 'chart-card-pie');
+        contentEl.appendChild(pieCard);
+      } else {
+        contentEl.appendChild(metricsForRange(data.stats));
+        var chartsRow = UI.el('div', { class: 'charts-row' });
+        var pieBodyRange = UI.el('div', { class: 'chart-container', id: 'review-pie' });
+        chartsRow.appendChild(chartCard('分类分布', '包含未记录', pieBodyRange, 'chart-card-pie'));
+        var barBody = UI.el('div', { class: 'chart-container', id: 'review-bars' });
+        chartsRow.appendChild(
+          chartCard(
+            scope === 'year' ? '每月记录时长' : '每日记录时长',
+            scope === 'year' ? '无月份下钻' : '点按查看数值，再次点按进入日复盘',
+            barBody,
+            'chart-card-bars'
+          )
+        );
+        contentEl.appendChild(chartsRow);
+
+        var lineBody = UI.el('div', { class: 'chart-container', id: 'review-line' });
+        contentEl.appendChild(
+          chartCard(
+            scope === 'year' ? '每月平均作息' : '每日作息',
+            '悬停或点按查看数值',
+            lineBody,
+            'chart-card-line'
+          )
+        );
+
+        if (scope === 'year') {
+          var heatBody = UI.el('div', { class: 'chart-container', id: 'review-heatmap' });
+          contentEl.appendChild(
+            chartCard('每日记录热力图', '颜色越深，记录时长越长', heatBody, 'chart-card-heatmap')
+          );
+        }
+      }
+      renderCharts();
+    }
+
+    function renderLoading(progress, total) {
+      UI.clear(contentEl);
+      var card = UI.el('div', { class: 'review-loading card' }, [
+        UI.el('span', { class: 'spinner' }),
+        UI.el('p', { class: 'loading-text', text: '正在读取' + rangeInfo.label + '的已保存记录…' }),
+        UI.el('p', { class: 'loading-progress', text: total ? progress + ' / ' + total : '' })
+      ]);
+      contentEl.appendChild(card);
+      return card;
+    }
+
+    function renderStorageEmpty() {
+      UI.clear(contentEl);
+      var storage = app.getStorage();
+      var message = storage.error || (storage.needsPermission ? '需要重新授权数据文件夹。' : '请先选择数据文件夹。');
+      var card = UI.el('div', { class: 'review-empty card' }, [
+        UI.el('span', { class: 'empty-icon' }, UI.icon('folder')),
+        UI.el('h2', { text: '尚未连接已保存记录' }),
+        UI.el('p', { text: message }),
+        UI.el('p', { class: 'card-hint', text: '复盘只读取已保存的每日 Markdown 文件，不使用未保存草稿。' })
+      ]);
+      var button = UI.el('button', {
+        class: 'button button-primary',
+        type: 'button',
+        text: storage.backend === 'opfs' ? '去设置查看存储' : '去设置选择文件夹'
+      });
+      button.addEventListener('click', function () { app.switchView('settings', { push: true }); });
+      card.appendChild(button);
+      contentEl.appendChild(card);
+    }
+
+    async function loadData() {
+      var seq = requestSeq + 1;
+      requestSeq = seq;
+      loading = true;
+      data = null;
+      chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
+      chartNodes = [];
+      var currentRange = range();
+      renderHeader();
+      var storage = app.getStorage();
+      if (!storage.ready) {
+        loading = false;
+        renderStorageEmpty();
+        return;
+      }
+      var todayNow = app.getTodayDate();
+      var readDates = currentRange.dates.filter(function (date) { return date <= todayNow; });
+      var progressCard = renderLoading(0, readDates.length);
+      var progressNode = progressCard.querySelector('.loading-progress');
+      var loadingText = progressCard.querySelector('.loading-text');
+      var records = new Map();
+      var errors = [];
+      var warnings = 0;
+      var completed = 0;
+
+      await mapLimit(readDates, 10, async function (date) {
+        if (seq !== requestSeq) return;
+        var result;
+        try {
+          result = await app.getSavedRecord(date);
+        } catch (error) {
+          result = { ok: false, code: 'io', message: error && error.message ? error.message : '读取失败' };
+        }
+        if (seq !== requestSeq) return;
+        completed += 1;
+        if (!result.ok) {
+          errors.push({ date: date, code: result.code, message: result.message });
+        } else if (result.exists) {
+          records.set(date, result.record);
+          warnings += (result.warnings || []).length;
+        }
+        if (progressNode && (completed % 5 === 0 || completed === readDates.length)) {
+          progressNode.textContent = completed + ' / ' + readDates.length;
+        }
+      });
+
+      if (seq !== requestSeq || destroyed) return;
+      loading = false;
+      var rows = S.buildRows(currentRange.dates, records, todayNow);
+      var stats = S.aggregateRows(rows);
+      var monthly = currentRange.scope === 'year' ? S.monthlySummary(rows) : null;
+      var permissionError = errors.some(function (error) { return error.code === 'permission' || error.code === 'not-ready'; });
+      data = {
+        range: currentRange,
+        records: records,
+        errors: errors,
+        warnings: warnings,
+        rows: rows,
+        stats: stats,
+        monthly: monthly
+      };
+      if (permissionError && !records.size) {
+        renderStorageEmpty();
+        return;
+      }
+      renderContent();
+    }
+
+    renderHeader();
+    rootEl.appendChild(view);
+    loadData();
+
+    function onThemeChange() {
+      if (data) renderCharts();
+    }
+
+    function onSettingsChange() {
+      if (data) renderCharts();
+    }
+
+    function onDateChange() {
+      if (!loading) loadData();
+    }
+
+    return {
+      destroy: function () {
+        destroyed = true;
+        requestSeq += 1;
+        chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
+        chartNodes = [];
+      },
+      onThemeChange: onThemeChange,
+      onSettingsChange: onSettingsChange,
+      onDateChange: onDateChange,
+      onTimerTick: function () {},
+      onResize: function () {}
+    };
+  }
+
+  TL.views.review = { mount: reviewView };
+})(typeof window !== 'undefined' ? window : globalThis);
