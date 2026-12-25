@@ -134,17 +134,52 @@
         var db = await openDb();
         var tx = db.transaction(DB_STORE, 'readwrite');
         var value = String(text);
+        var now = Date.now();
         tx.objectStore(DB_STORE).put({
           path: parts.join('/'),
           text: value,
-          lastModified: Date.now(),
+          lastModified: now,
           size: value.length
         });
         await transactionDone(tx);
-        return { ok: true };
+        return { ok: true, size: value.length, modified: now };
       } catch (error) {
         var normalized = normalizeError(error);
         return { ok: false, code: normalized.code, message: normalized.message };
+      }
+    }
+
+    async scanMonth(dateIso) {
+      var text = String(dateIso || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        return { ok: false, code: 'bad-date', supported: true, message: '日期格式无效', entries: new Map() };
+      }
+      var year = text.slice(0, 4);
+      var month = text.slice(5, 7);
+      var prefix = year + '/' + month + '/';
+      var entries = new Map();
+      try {
+        var db = await openDb();
+        var tx = db.transaction(DB_STORE, 'readonly');
+        var records = await requestResult(tx.objectStore(DB_STORE).getAll());
+        for (var i = 0; i < records.length; i += 1) {
+          var record = records[i];
+          if (!record || typeof record.path !== 'string' || record.path.indexOf(prefix) !== 0) continue;
+          var name = record.path.slice(prefix.length);
+          var match = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(name);
+          if (!match || match[1].slice(0, 7) !== year + '-' + month) continue;
+          var content = record.text === undefined || record.text === null ? '' : String(record.text);
+          entries.set(match[1], {
+            date: match[1],
+            name: name,
+            size: Number.isFinite(Number(record.size)) && Number(record.size) >= 0 ? Number(record.size) : content.length,
+            modified: record.lastModified ? Number(record.lastModified) : null
+          });
+        }
+        return { ok: true, supported: true, entries: entries };
+      } catch (error) {
+        var normalized = normalizeError(error);
+        return { ok: false, code: normalized.code, message: normalized.message, entries: entries };
       }
     }
 
@@ -234,11 +269,43 @@
     async write(relPath, text) {
       try {
         var key = this.keyFor(relPath);
-        window.localStorage.setItem(key, String(text));
-        return { ok: true };
+        var value = String(text);
+        window.localStorage.setItem(key, value);
+        return { ok: true, size: value.length, modified: null };
       } catch (error) {
         var normalized = normalizeError(error);
         return { ok: false, code: normalized.code, message: normalized.message };
+      }
+    }
+
+    async scanMonth(dateIso) {
+      var text = String(dateIso || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        return { ok: false, code: 'bad-date', supported: true, message: '日期格式无效', entries: new Map() };
+      }
+      var year = text.slice(0, 4);
+      var month = text.slice(5, 7);
+      var prefix = LS_PREFIX + year + '/' + month + '/';
+      var entries = new Map();
+      try {
+        for (var i = 0; i < window.localStorage.length; i += 1) {
+          var key = window.localStorage.key(i);
+          if (!key || key.indexOf(prefix) !== 0) continue;
+          var name = key.slice(prefix.length);
+          var match = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(name);
+          if (!match || match[1].slice(0, 7) !== year + '-' + month) continue;
+          var content = window.localStorage.getItem(key);
+          entries.set(match[1], {
+            date: match[1],
+            name: name,
+            size: content === null ? null : content.length,
+            modified: null
+          });
+        }
+        return { ok: true, supported: true, entries: entries };
+      } catch (error) {
+        var normalized = normalizeError(error);
+        return { ok: false, code: normalized.code, message: normalized.message, entries: entries };
       }
     }
 

@@ -42,7 +42,6 @@
     var anchor = saved.anchor || today;
     var pinnedName = saved.pinnedName || null;
     var requestSeq = 0;
-    var loading = false;
     var contentEl = null;
     var toolbarEl = null;
     var rangeInfo = null;
@@ -404,6 +403,16 @@
       if (!data) return;
 
       var topNotes = [];
+      if (data.updating) {
+        topNotes.push(
+          UI.el('div', { class: 'note note-info' }, [
+            UI.el('span', { class: 'note-icon' }, UI.el('span', { class: 'spinner spinner-small' })),
+            UI.el('div', { class: 'note-body' }, [
+              UI.el('p', { class: 'note-text review-sync-text', text: data.syncText || '正在检查文件更新…' })
+            ])
+          ])
+        );
+      }
       if (data.errors.length) {
         var errorNote = UI.el('div', { class: 'note note-error' }, [
           UI.el('span', { class: 'note-icon' }, UI.icon('alert')),
@@ -500,7 +509,6 @@
         UI.el('p', { class: 'loading-progress', text: total ? progress + ' / ' + total : '' })
       ]);
       contentEl.appendChild(card);
-      return card;
     }
 
     function renderStorageEmpty() {
@@ -523,68 +531,297 @@
       contentEl.appendChild(card);
     }
 
-    async function loadData() {
-      var seq = requestSeq + 1;
-      requestSeq = seq;
-      loading = true;
-      data = null;
+    function cleanupCharts() {
       chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
       chartNodes = [];
-      var currentRange = range();
-      renderHeader();
-      var storage = app.getStorage();
-      if (!storage.ready) {
-        loading = false;
-        renderStorageEmpty();
-        return;
+    }
+
+    function metaMatches(cached, meta) {
+      if (!cached || !meta) return false;
+      var compared = false;
+      if (meta.size !== undefined && meta.size !== null) {
+        if (cached.size === undefined || cached.size === null) return false;
+        if (Number(cached.size) !== Number(meta.size)) return false;
+        compared = true;
       }
-      var todayNow = app.getTodayDate();
-      var readDates = currentRange.dates.filter(function (date) { return date <= todayNow; });
-      var progressCard = renderLoading(0, readDates.length);
-      var progressNode = progressCard.querySelector('.loading-progress');
-      var loadingText = progressCard.querySelector('.loading-text');
-      var records = new Map();
-      var errors = [];
-      var warnings = 0;
-      var completed = 0;
+      if (meta.modified !== undefined && meta.modified !== null) {
+        if (cached.modified === undefined || cached.modified === null) return false;
+        if (Number(cached.modified) !== Number(meta.modified)) return false;
+        compared = true;
+      }
+      return compared;
+    }
 
-      await mapLimit(readDates, 10, async function (date) {
-        if (seq !== requestSeq) return;
-        var result;
-        try {
-          result = await app.getSavedRecord(date);
-        } catch (error) {
-          result = { ok: false, code: 'io', message: error && error.message ? error.message : '读取失败' };
+    function groupDatesByMonth(dates) {
+      var groups = [];
+      var byKey = new Map();
+      dates.forEach(function (date) {
+        var key = date.slice(0, 7);
+        var group = byKey.get(key);
+        if (!group) {
+          group = { key: key, dates: [] };
+          byKey.set(key, group);
+          groups.push(group);
         }
-        if (seq !== requestSeq) return;
-        completed += 1;
-        if (!result.ok) {
-          errors.push({ date: date, code: result.code, message: result.message });
-        } else if (result.exists) {
-          records.set(date, result.record);
-          warnings += (result.warnings || []).length;
-        }
-        if (progressNode && (completed % 5 === 0 || completed === readDates.length)) {
-          progressNode.textContent = completed + ' / ' + readDates.length;
-        }
+        group.dates.push(date);
       });
+      return groups;
+    }
 
-      if (seq !== requestSeq || destroyed) return;
-      loading = false;
+    function buildData(currentRange, values, errors, todayNow, updating, syncText) {
+      var records = new Map();
+      var warnings = 0;
+      values.forEach(function (value, date) {
+        if (!value || !value.exists || !value.record) return;
+        if (date < currentRange.start || date > currentRange.end) return;
+        records.set(date, value.record);
+        warnings += (value.warnings || []).length;
+      });
       var rows = S.buildRows(currentRange.dates, records, todayNow);
-      var stats = S.aggregateRows(rows);
-      var monthly = currentRange.scope === 'year' ? S.monthlySummary(rows) : null;
-      var permissionError = errors.some(function (error) { return error.code === 'permission' || error.code === 'not-ready'; });
-      data = {
+      return {
         range: currentRange,
         records: records,
         errors: errors,
         warnings: warnings,
         rows: rows,
-        stats: stats,
-        monthly: monthly
+        stats: S.aggregateRows(rows),
+        monthly: currentRange.scope === 'year' ? S.monthlySummary(rows) : null,
+        updating: !!updating,
+        syncText: syncText || ''
       };
-      if (permissionError && !records.size) {
+    }
+
+    async function loadData() {
+      var seq = requestSeq + 1;
+      requestSeq = seq;
+      var currentRange = range();
+      renderHeader();
+      var storage = app.getStorage();
+      if (!storage.ready) {
+        data = null;
+        cleanupCharts();
+        renderStorageEmpty();
+        return;
+      }
+      var dirId = storage.dirId || 'none';
+      var todayNow = app.getTodayDate();
+      var targetDates = currentRange.dates.filter(function (date) { return date <= todayNow; });
+      cleanupCharts();
+      data = null;
+      var validDates = new Set(targetDates);
+      if (!targetDates.length) {
+        data = buildData(currentRange, new Map(), [], todayNow, false, '');
+        renderContent();
+        return;
+      }
+
+      var total = targetDates.length;
+      renderLoading(0, total);
+
+      var cachedValues;
+      try {
+        cachedValues = await app.getCachedRecords(currentRange.start, currentRange.end);
+      } catch (error) {
+        cachedValues = new Map();
+      }
+      if (seq !== requestSeq || destroyed) return;
+
+      var values = new Map();
+      cachedValues.forEach(function (value, date) {
+        if (validDates.has(date) && value && value.exists && value.record) values.set(date, value);
+      });
+      var errors = new Map();
+      function errorList() {
+        return Array.from(errors.values()).sort(function (a, b) {
+          return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+        });
+      }
+      var contentShown = false;
+      var visualDirty = false;
+      var completed = 0;
+      var groups = groupDatesByMonth(targetDates);
+
+      function syncText() {
+        return '正在检查文件更新… 已检查 ' + completed + ' / ' + total + ' 天';
+      }
+
+      function setError(date, error) {
+        var previous = errors.get(date);
+        if (previous && previous.code === error.code && previous.message === error.message) return;
+        errors.set(date, error);
+        visualDirty = true;
+      }
+
+      function clearError(date) {
+        if (errors.delete(date)) visualDirty = true;
+      }
+
+      function updateProgressText() {
+        if (contentShown) {
+          var statusNode = contentEl.querySelector('.review-sync-text');
+          if (statusNode) statusNode.textContent = syncText();
+          else if (data) data.syncText = syncText();
+        } else {
+          var progressNode = contentEl.querySelector('.loading-progress');
+          if (progressNode) progressNode.textContent = completed + ' / ' + total;
+        }
+      }
+
+      function showProgressData() {
+        data = buildData(currentRange, values, errorList(), todayNow, true, syncText());
+        renderContent();
+        visualDirty = false;
+      }
+
+      if (values.size > 0) {
+        showProgressData();
+        contentShown = true;
+      }
+
+      for (var gi = 0; gi < groups.length; gi += 1) {
+        if (seq !== requestSeq || destroyed) return;
+        var group = groups[gi];
+        var groupDates = group.dates;
+        var presentUpdates = new Map();
+        var removedDates = [];
+        var monthChanged = false;
+        var scan;
+        try {
+          scan = await app.scanReviewMonth(groupDates[0]);
+        } catch (error) {
+          scan = { ok: false, supported: true, code: 'io', message: error && error.message ? error.message : '扫描目录失败' };
+        }
+        if (seq !== requestSeq || destroyed) return;
+        if (app.getStorage().dirId !== dirId) return;
+
+        function commitPresent(date, result) {
+          var previous = values.get(date);
+          values.set(date, result);
+          presentUpdates.set(date, result);
+          if (!previous || previous.hash !== result.hash) {
+            monthChanged = true;
+            visualDirty = true;
+          }
+        }
+
+        function commitAbsent(date) {
+          if (values.has(date)) {
+            values.delete(date);
+            removedDates.push(date);
+            monthChanged = true;
+            visualDirty = true;
+          }
+        }
+
+        if (scan && scan.ok && scan.supported) {
+          var manifest = scan.entries instanceof Map ? scan.entries : new Map();
+          var toRead = [];
+          var alreadyProcessed = 0;
+          groupDates.forEach(function (date) {
+            var meta = manifest.get(date);
+            if (!meta) {
+              commitAbsent(date);
+              clearError(date);
+              alreadyProcessed += 1;
+              return;
+            }
+            var cached = values.get(date);
+            if (cached && metaMatches(cached, meta)) {
+              alreadyProcessed += 1;
+              return;
+            }
+            toRead.push({ date: date, meta: meta });
+          });
+          if (alreadyProcessed) {
+            completed += alreadyProcessed;
+            updateProgressText();
+          }
+          if (toRead.length) {
+            await mapLimit(toRead, 8, async function (task) {
+              if (seq !== requestSeq || destroyed) return;
+              var result;
+              try {
+                result = await app.readReviewRecord(task.date, task.meta);
+              } catch (error) {
+                result = { ok: false, code: 'io', message: error && error.message ? error.message : '读取失败' };
+              }
+              if (seq !== requestSeq || destroyed) return;
+              if (!result.ok) {
+                setError(task.date, { date: task.date, code: result.code, message: result.message });
+              } else {
+                clearError(task.date);
+                if (result.exists) commitPresent(task.date, result);
+                else commitAbsent(task.date);
+              }
+              completed += 1;
+              updateProgressText();
+            });
+          }
+        } else if (scan && !scan.ok && (scan.code === 'permission' || scan.code === 'not-ready')) {
+          groupDates.forEach(function (date) {
+            setError(date, { date: date, code: scan.code, message: scan.message || '读取目录失败' });
+          });
+          completed += groupDates.length;
+          updateProgressText();
+        } else {
+          await mapLimit(groupDates, 8, async function (date) {
+            if (seq !== requestSeq || destroyed) return;
+            var result;
+            try {
+              result = await app.readReviewRecord(date, null);
+            } catch (error) {
+              result = { ok: false, code: 'io', message: error && error.message ? error.message : '读取失败' };
+            }
+            if (seq !== requestSeq || destroyed) return;
+            if (!result.ok) {
+              setError(date, { date: date, code: result.code, message: result.message });
+            } else {
+              clearError(date);
+              if (result.exists) commitPresent(date, result);
+              else commitAbsent(date);
+            }
+            completed += 1;
+            updateProgressText();
+          });
+        }
+
+        if (seq !== requestSeq || destroyed) return;
+        if (presentUpdates.size || removedDates.length) {
+          try {
+            await app.applyReviewChanges(dirId, presentUpdates, removedDates);
+          } catch (error) {}
+          if (seq !== requestSeq || destroyed) return;
+        }
+
+        if (!contentShown) {
+          if (values.size > 0) {
+            showProgressData();
+            contentShown = true;
+          }
+        } else if (monthChanged) {
+          showProgressData();
+        } else {
+          updateProgressText();
+        }
+      }
+
+      if (seq !== requestSeq || destroyed) return;
+      if (contentShown && !visualDirty) {
+        data.updating = false;
+        data.syncText = '';
+        var syncNote = contentEl.querySelector('.review-sync-text');
+        if (syncNote && syncNote.closest) {
+          var noteEl = syncNote.closest('.note');
+          if (noteEl && noteEl.parentNode) noteEl.parentNode.removeChild(noteEl);
+        }
+        return;
+      }
+      var finalErrors = errorList();
+      data = buildData(currentRange, values, finalErrors, todayNow, false, '');
+      var permissionError = finalErrors.some(function (error) {
+        return error.code === 'permission' || error.code === 'not-ready';
+      });
+      if (permissionError && !data.records.size) {
         renderStorageEmpty();
         return;
       }
@@ -604,7 +841,7 @@
     }
 
     function onDateChange() {
-      if (!loading) loadData();
+      loadData();
     }
 
     return {

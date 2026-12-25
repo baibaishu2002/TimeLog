@@ -193,10 +193,70 @@
         var writable = await fileHandle.createWritable();
         await writable.write(String(text));
         await writable.close();
-        return { ok: true };
+        var meta = null;
+        try {
+          if (typeof fileHandle.getFile === 'function') meta = await fileHandle.getFile();
+        } catch (statError) {
+          meta = null;
+        }
+        return {
+          ok: true,
+          size: meta ? meta.size : null,
+          modified: meta && meta.lastModified ? meta.lastModified : null
+        };
       } catch (error) {
         var normalized = normalizeFsError(error);
         return { ok: false, code: normalized.code, message: normalized.message };
+      }
+    }
+
+    async scanMonth(dateIso) {
+      var text = String(dateIso || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        return { ok: false, code: 'bad-date', supported: true, message: '日期格式无效', entries: new Map() };
+      }
+      var year = text.slice(0, 4);
+      var month = text.slice(5, 7);
+      var entries = new Map();
+      var dir;
+      try {
+        var parent = await this._getDirectory([year], false);
+        dir = await parent.getDirectoryHandle(month, { create: false });
+      } catch (error) {
+        var normalized = normalizeFsError(error);
+        if (normalized.notFound) {
+          return { ok: true, supported: true, entries: entries };
+        }
+        return { ok: false, code: normalized.code, message: normalized.message, entries: entries };
+      }
+      try {
+        if (typeof dir.entries !== 'function') {
+          return { ok: true, supported: false, entries: entries };
+        }
+        for await (var pair of dir.entries()) {
+          var name = String(pair && pair[0] !== undefined ? pair[0] : (pair && pair[1] ? pair[1].name : ''));
+          var handle = pair && pair[1];
+          if (!handle || (handle.kind && handle.kind !== 'file')) continue;
+          var match = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(name);
+          if (!match || match[1].slice(0, 7) !== year + '-' + month) continue;
+          var size = null;
+          var modified = null;
+          if (typeof handle.getFile === 'function') {
+            try {
+              var file = await handle.getFile();
+              size = Number.isFinite(Number(file.size)) ? Number(file.size) : null;
+              modified = file.lastModified ? Number(file.lastModified) : null;
+            } catch (statError) {
+              size = null;
+              modified = null;
+            }
+          }
+          entries.set(match[1], { date: match[1], name: name, size: size, modified: modified });
+        }
+        return { ok: true, supported: true, entries: entries };
+      } catch (error) {
+        var scanError = normalizeFsError(error);
+        return { ok: false, code: scanError.code, message: scanError.message, entries: entries };
       }
     }
 

@@ -6,6 +6,7 @@
   var D = TL.dates;
   var Store = TL.store;
   var Storage = TL.storage;
+  var R = Storage && Storage.reviewCache;
   var UI = TL.ui;
   var M = TL.markdown;
   var V = TL.validate;
@@ -763,7 +764,13 @@
     draft.readError = null;
     Store.saveDraft(getDirId(), draft);
     clearBanner('pending:' + draft.date);
-    clearReviewCacheForDate(draft.date);
+    var savedValue = parseSavedRecord(text, {
+      size: writeResult && writeResult.size !== undefined ? writeResult.size : null,
+      modified: writeResult && writeResult.modified !== undefined ? writeResult.modified : null
+    });
+    var savedUpdates = new Map();
+    savedUpdates.set(draft.date, savedValue);
+    await applyReviewChanges(getDirId(), savedUpdates, []);
     refreshPendingBanners();
     var savedStorage = getStorage();
     if (savedStorage.backend === 'opfs' || savedStorage.backend === 'idb' || savedStorage.backend === 'local') {
@@ -783,10 +790,10 @@
     });
   }
 
-  function getReviewCacheMap() {
-    var dirId = getDirId() || 'none';
-    if (!reviewCache.has(dirId)) reviewCache.set(dirId, new Map());
-    return reviewCache.get(dirId);
+  function getReviewCacheMapFor(dirId) {
+    var key = dirId || 'none';
+    if (!reviewCache.has(key)) reviewCache.set(key, new Map());
+    return reviewCache.get(key);
   }
 
   function clearReviewCache() {
@@ -794,35 +801,159 @@
   }
 
   function clearReviewCacheForDate(date) {
-    var map = getReviewCacheMap();
+    var dirId = getDirId();
+    var map = getReviewCacheMapFor(dirId);
     map.delete(date);
+    if (R && dirId && dirId !== 'none' && date) {
+      try {
+        R.deleteMany(dirId, [date]).catch(function () {});
+      } catch (error) {}
+    }
   }
 
-  async function getSavedRecord(date) {
+  function parseSavedRecord(text, meta) {
+    var parsed = M.parse(text);
+    return {
+      ok: true,
+      exists: true,
+      hash: U.hashText(text),
+      record: M.recordFromParsed(parsed),
+      warnings: parsed.warnings.slice(),
+      size: meta && meta.size !== undefined ? meta.size : null,
+      modified: meta && meta.modified !== undefined ? meta.modified : null
+    };
+  }
+
+  async function getCachedRecords(startDate, endDate) {
+    var result = new Map();
+    var dirId = getDirId();
+    if (!dirId || dirId === 'none' || !startDate || !endDate) return result;
+    var memory = reviewCache.get(dirId);
+    if (memory) {
+      memory.forEach(function (value, date) {
+        if (date >= startDate && date <= endDate && value && value.exists && value.record) {
+          result.set(date, value);
+        }
+      });
+    }
+    if (R) {
+      try {
+        var stored = await R.getRange(dirId, startDate, endDate);
+        if (getDirId() === dirId) {
+          var targetMap = getReviewCacheMapFor(dirId);
+          stored.forEach(function (value, date) {
+            if (!result.has(date)) {
+              result.set(date, value);
+              targetMap.set(date, value);
+            }
+          });
+        }
+      } catch (error) {}
+    }
+    return result;
+  }
+
+  async function scanReviewMonth(dateIso) {
+    if (typeof Storage.scanMonth !== 'function') {
+      return { ok: true, supported: false, entries: new Map() };
+    }
+    return Storage.scanMonth(dateIso);
+  }
+
+  async function readReviewRecord(date, meta) {
     var storage = getStorage();
     if (!storage.ready) {
-      return { ok: false, exists: false, record: null, code: 'not-ready', message: storage.error || '尚未选择数据文件夹' };
+      return {
+        ok: false,
+        exists: false,
+        record: null,
+        code: 'not-ready',
+        message: storage.error || (storage.needsPermission ? '需要重新授权数据文件夹' : '尚未选择数据文件夹')
+      };
     }
-    var result = await Storage.readDate(date);
+    var result;
+    try {
+      if (meta) {
+        result = typeof Storage.readDateDirect === 'function'
+          ? await Storage.readDateDirect(date)
+          : await Storage.readDate(date);
+      } else {
+        result = await Storage.readDate(date);
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        exists: false,
+        record: null,
+        code: 'io',
+        message: error && error.message ? error.message : '读取失败'
+      };
+    }
     if (!result.ok) {
       return { ok: false, exists: false, record: null, code: result.code, message: result.message };
     }
     if (!result.exists) {
       return { ok: true, exists: false, record: null, hash: null };
     }
-    var cache = getReviewCacheMap();
-    var cached = cache.get(date);
-    if (cached && cached.hash === result.hash) return cached;
-    var parsed = M.parse(result.text);
-    var value = {
-      ok: true,
-      exists: true,
-      hash: result.hash,
-      record: M.recordFromParsed(parsed),
-      warnings: parsed.warnings
-    };
-    cache.set(date, value);
-    return value;
+    var metaSize = meta && meta.size !== undefined && meta.size !== null ? meta.size : null;
+    var metaModified = meta && meta.modified !== undefined && meta.modified !== null ? meta.modified : null;
+    var size = metaSize !== null ? metaSize : (result.size !== undefined && result.size !== null ? result.size : null);
+    var modified = metaModified !== null
+      ? metaModified
+      : (result.lastModified !== undefined && result.lastModified !== null && result.lastModified !== 0 ? result.lastModified : null);
+    return parseSavedRecord(result.text, { size: size, modified: modified });
+  }
+
+  async function applyReviewChanges(dirId, presentMap, removedDates) {
+    if (!dirId || dirId === 'none' || getDirId() !== dirId) return;
+    var memory = getReviewCacheMapFor(dirId);
+    var hasPresent = !!(presentMap && typeof presentMap.forEach === 'function' && presentMap.size > 0);
+    var hasRemoved = !!(removedDates && removedDates.length);
+    if (!hasPresent && !hasRemoved) return;
+    var items = [];
+    if (hasPresent) {
+      presentMap.forEach(function (value, date) {
+        if (!value || !value.exists || !value.record) return;
+        memory.set(date, value);
+        items.push({
+          date: date,
+          hash: value.hash,
+          record: value.record,
+          warnings: Array.isArray(value.warnings) ? value.warnings : [],
+          size: value.size === undefined ? null : value.size,
+          modified: value.modified === undefined ? null : value.modified
+        });
+      });
+    }
+    if (hasRemoved) {
+      for (var i = 0; i < removedDates.length; i += 1) memory.delete(removedDates[i]);
+    }
+    if (!R) return;
+    var tasks = [];
+    if (items.length) {
+      tasks.push(R.putMany(dirId, items).catch(function () {}));
+    }
+    if (hasRemoved) {
+      tasks.push(R.deleteMany(dirId, removedDates).catch(function () {}));
+    }
+    if (tasks.length) {
+      try { await Promise.all(tasks); } catch (error) {}
+    }
+  }
+
+  async function getSavedRecord(date) {
+    var dirId = getDirId();
+    var result = await readReviewRecord(date, null);
+    if (result.ok) {
+      if (result.exists) {
+        var updates = new Map();
+        updates.set(date, result);
+        await applyReviewChanges(dirId, updates, []);
+      } else {
+        await applyReviewChanges(dirId, null, [date]);
+      }
+    }
+    return result;
   }
 
   function refreshStorageStatus() {
@@ -1316,6 +1447,10 @@
     pickDirectory: pickDirectory,
     showStorageDialog: showStorageDialog,
     getSavedRecord: getSavedRecord,
+    getCachedRecords: getCachedRecords,
+    scanReviewMonth: scanReviewMonth,
+    readReviewRecord: readReviewRecord,
+    applyReviewChanges: applyReviewChanges,
     refreshPendingBanners: refreshPendingBanners,
     onModalOpened: onModalOpened,
     onModalClosed: onModalClosed

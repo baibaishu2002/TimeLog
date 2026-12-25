@@ -87,7 +87,7 @@
     return { show: show, hide: hide };
   }
 
-  function mountChart(container, opts, draw) {
+  function mountChart(container, draw) {
     cleanup(container);
     var scroll = UI.el('div', { class: 'chart-scroll' });
     var frame = UI.el('div', { class: 'chart-frame' });
@@ -97,6 +97,7 @@
     var currentHide = function () {};
     var result = draw(frame);
     currentHide = result && result.hideTip ? result.hideTip : function () {};
+    var observedSize = container.clientWidth + 'x' + container.clientHeight;
 
     var onDocumentPointer = function (event) {
       if (!frame.contains(event.target)) currentHide();
@@ -107,6 +108,9 @@
 
     var redraw = U.debounce(function () {
       if (!container.isConnected) return;
+      var nextSize = container.clientWidth + 'x' + container.clientHeight;
+      if (nextSize === observedSize) return;
+      observedSize = nextSize;
       UI.clear(frame);
       var next = draw(frame);
       currentHide = next && next.hideTip ? next.hideTip : function () {};
@@ -133,7 +137,7 @@
   }
 
   function renderDonut(container, data, opts) {
-    mountChart(container, opts || {}, function (frame) {
+    mountChart(container, function (frame) {
       var items = (data.items || []).filter(function (item) { return Number(item.minutes) > 0; });
       var total = items.reduce(function (sum, item) { return sum + Math.max(0, Number(item.minutes) || 0); }, 0);
       var tip = createTooltip(frame);
@@ -318,7 +322,7 @@
 
   function renderBars(container, data, opts) {
     var options = opts || {};
-    mountChart(container, options, function (frame) {
+    mountChart(container, function (frame) {
       var width = chartWidth(container, options.minWidth);
       var height = options.height || 230;
       var left = 46;
@@ -479,7 +483,7 @@
 
   function renderLine(container, data, opts) {
     var options = opts || {};
-    mountChart(container, options, function (frame) {
+    mountChart(container, function (frame) {
       var width = chartWidth(container, options.minWidth);
       var height = options.height || 240;
       var left = 46;
@@ -618,7 +622,7 @@
 
   function renderHeatmap(container, data, opts) {
     var options = opts || {};
-    mountChart(container, options, function (frame) {
+    mountChart(container, function (frame) {
       var items = data.items || [];
       var year = options.year || new Date().getFullYear();
       var start = year + '-01-01';
@@ -651,8 +655,8 @@
       var monthLabels = [];
       for (var m = 1; m <= 12; m += 1) {
         var first = year + '-' + U.pad2(m) + '-01';
-        var offset = D.datesBetween(gridStart, first).length - 1;
-        var col = Math.floor(offset / 7);
+        var firstIndex = allDates.indexOf(first);
+        var col = firstIndex >= 0 ? Math.floor(firstIndex / 7) : 0;
         monthLabels.push({ month: m, col: col });
       }
       var lastLabelX = -100;
@@ -681,12 +685,39 @@
         }, entry.text));
       });
 
-      allDates.forEach(function (dateIso) {
-        if (dateIso < start || dateIso > end) return;
-        var offset = D.datesBetween(gridStart, dateIso).length - 1;
-        var col = Math.floor(offset / 7);
-        var row = D.weekdayIndexMonday(dateIso);
-        var item = byDate.get(dateIso) || { minutes: 0, future: dateIso > D.todayISO() };
+      var todayIso = D.todayISO();
+      function showCell(event, dateIso) {
+        var item = byDate.get(dateIso) || { minutes: 0, future: dateIso > todayIso };
+        var minutes = Math.max(0, Number(item.minutes) || 0);
+        tip.show(event, D.formatDateCN(dateIso, { withYear: true, withWeekday: false }), [
+          { label: '记录', value: item.future ? '未来日期' : U.formatDuration(minutes) }
+        ]);
+      }
+      function cellDate(event) {
+        var target = event && event.target;
+        return target && typeof target.getAttribute === 'function' ? target.getAttribute('data-date') : null;
+      }
+      svg.addEventListener('pointerover', function (event) {
+        var date = cellDate(event);
+        if (date) showCell(event, date);
+      });
+      svg.addEventListener('pointermove', function (event) {
+        var date = cellDate(event);
+        if (date) showCell(event, date);
+        else tip.hide();
+      });
+      svg.addEventListener('pointerleave', function () { tip.hide(); });
+      svg.addEventListener('pointerdown', function (event) {
+        var date = cellDate(event);
+        if (date) showCell(event, date);
+      });
+
+      for (var dayIndex = 0; dayIndex < allDates.length; dayIndex += 1) {
+        var dateIso = allDates[dayIndex];
+        if (dateIso < start || dateIso > end) continue;
+        var offsetCol = Math.floor(dayIndex / 7);
+        var row = dayIndex % 7;
+        var item = byDate.get(dateIso) || { minutes: 0, future: dateIso > todayIso };
         var minutes = Math.max(0, Number(item.minutes) || 0);
         var level = 0;
         if (minutes > 0 && minutes < 60) level = 1;
@@ -694,32 +725,16 @@
         else if (minutes >= 180 && minutes < 360) level = 3;
         else if (minutes >= 360 && minutes < 480) level = 4;
         else if (minutes >= 480) level = 5;
-        var rect = svgEl('rect', {
-          x: left + col * step,
+        svg.appendChild(svgEl('rect', {
+          x: left + offsetCol * step,
           y: top + row * step,
           width: cell,
           height: cell,
           rx: 3,
+          'data-date': dateIso,
           class: 'heat-cell hl-' + level + (item.future ? ' is-future' : '')
-        });
-        svg.appendChild(rect);
-        rect.addEventListener('pointerenter', function (event) {
-          tip.show(event, D.formatDateCN(dateIso, { withYear: true, withWeekday: false }), [
-            { label: '记录', value: item.future ? '未来日期' : U.formatDuration(minutes) }
-          ]);
-        });
-        rect.addEventListener('pointermove', function (event) {
-          tip.show(event, D.formatDateCN(dateIso, { withYear: true, withWeekday: false }), [
-            { label: '记录', value: item.future ? '未来日期' : U.formatDuration(minutes) }
-          ]);
-        });
-        rect.addEventListener('pointerleave', function () { tip.hide(); });
-        rect.addEventListener('pointerdown', function (event) {
-          tip.show(event, D.formatDateCN(dateIso, { withYear: true, withWeekday: false }), [
-            { label: '记录', value: item.future ? '未来日期' : U.formatDuration(minutes) }
-          ]);
-        });
-      });
+        }));
+      }
 
       var legend = UI.el('div', { class: 'heat-legend' }, [
         UI.el('span', { class: 'heat-legend-label', text: '少' }),

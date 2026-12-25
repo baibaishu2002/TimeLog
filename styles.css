@@ -1203,6 +1203,12 @@ input[type="color"] {
   animation: spin 0.8s linear infinite;
 }
 
+.spinner-small {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
@@ -2199,6 +2205,21 @@ input[type="color"] {
 
   .toast {
     width: 100%;
+  }
+}
+
+@media (max-width: 680px), (pointer: coarse) {
+  .tabbar {
+    gap: 0;
+  }
+
+  .tabbar .tab-button {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .tabbar .tab-button.has-running-timer::after {
+    right: calc(50% - 25px);
   }
 }
 

@@ -21,10 +21,44 @@
   }
 
   function classifyError(error) {
-    var text = String((error && error.name ? error.name : '') + ' ' + (error && error.message ? error.message : error || ''));
-    if (/permission|denied|notallowed|security|授权|权限|拒绝/i.test(text)) return 'permission';
+    var text = String(
+      (error && error.name ? error.name : '') + ' ' +
+      (error && error.error ? error.error : '') + ' ' +
+      (error && error.code ? error.code : '') + ' ' +
+      (error && error.message ? error.message : error || '')
+    );
+    if (/permission|denied|notallowed|security|no_grant|stale_grant|read_only|授权|权限|拒绝/i.test(text)) return 'permission';
     if (/not.?found|no such|不存在|找不到|enoent|missing/i.test(text)) return 'not-found';
     return 'io';
+  }
+
+  function classifyScanError(page) {
+    var code = String((page && page.error) || (page && page.code) || '').toUpperCase();
+    if (code === 'NOT_FOUND' || code === 'NOT_A_DIRECTORY') return 'not-found';
+    if (code === 'STALE_GRANT') return 'stale';
+    if (code === 'NO_GRANT' || code === 'PERMISSION_DENIED' || code === 'READ_ONLY' || code === 'CALLER_NOT_ALLOWED') return 'permission';
+    if (code === 'DISABLED' || code === 'UNSUPPORTED') return 'unsupported';
+    if (code === 'NOT_FOUND_FILE') return 'not-found';
+    return 'io';
+  }
+
+  function normalizeSize(value) {
+    if (value === undefined || value === null || value === '') return null;
+    var num = Number(value);
+    if (!isFinite(num) || num < 0) return null;
+    return Math.round(num);
+  }
+
+  function normalizeModified(value) {
+    if (value === undefined || value === null || value === '') return null;
+    var num = Number(value);
+    if (!isFinite(num) || num <= 0) return null;
+    return Math.round(num < 1e12 ? num * 1000 : num);
+  }
+
+  function dateFromFileName(name) {
+    var match = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(String(name || ''));
+    return match ? match[1] : null;
   }
 
   function errorMessage(error) {
@@ -117,19 +151,29 @@
         entry.type === 'directory' ||
         entry.isDir
       );
-      if (name) result.push({ name: name, dir: dir });
+      if (name) {
+        var normalized = { name: name, dir: dir };
+        if (!dir) {
+          var size = normalizeSize(entry.size !== undefined ? entry.size : entry.length);
+          var modified = normalizeModified(entry.modified !== undefined ? entry.modified : entry.lastModified);
+          if (size !== null) normalized.size = size;
+          if (modified !== null) normalized.modified = modified;
+        }
+        result.push(normalized);
+      }
     }
     return result;
   }
 
   function normalizeGrant(result) {
-    if (result === true) return { granted: true, writable: true, name: '' };
-    if (!result || typeof result !== 'object') return { granted: false, writable: false, name: '' };
+    if (result === true) return { granted: true, writable: true, name: '', grantId: '' };
+    if (!result || typeof result !== 'object') return { granted: false, writable: false, name: '', grantId: '' };
     var granted = result.granted !== undefined ? !!result.granted : result.ok !== undefined ? !!result.ok : false;
     return {
       granted: granted,
       writable: result.writable !== false,
-      name: result.name || result.directoryName || ''
+      name: result.name || result.directoryName || '',
+      grantId: result.grantId ? String(result.grantId) : ''
     };
   }
 
@@ -142,27 +186,40 @@
       this.dirId = opts.dirId || null;
       this.dirName = opts.dirName || '';
       this.writable = opts.writable !== false;
+      this.grantId = '';
       this.listCache = new Map();
-    }
-
-    isAvailable() {
-      return !!this.api && typeof this.api.pick === 'function';
+      this.listInflight = new Map();
     }
 
     async directoryInfo() {
-      if (!this.nativeBridge || typeof this.nativeBridge.directoryInfo !== 'function') return null;
-      try {
-        var info = await this.nativeBridge.directoryInfo();
-        if (info === true) return { granted: true, writable: true, name: this.dirName };
-        if (!info || typeof info !== 'object') return null;
-        return {
-          granted: info.granted !== undefined ? !!info.granted : !!info.ok,
-          writable: info.writable !== false,
-          name: info.name || this.dirName
-        };
-      } catch (error) {
-        return null;
+      var info = null;
+      if (this.api && typeof this.api.info === 'function') {
+        try {
+          info = this.api.info();
+        } catch (error) {
+          info = null;
+        }
       }
+      if ((!info || typeof info !== 'object') && this.nativeBridge && typeof this.nativeBridge.directoryInfo === 'function') {
+        try {
+          var raw = await this.nativeBridge.directoryInfo();
+          if (typeof raw === 'string') {
+            try { raw = JSON.parse(raw); } catch (error) { raw = null; }
+          }
+          if (raw) info = raw;
+        } catch (error) {
+          info = null;
+        }
+      }
+      if (info === true) return { granted: true, writable: true, name: this.dirName };
+      if (!info || typeof info !== 'object') return null;
+      var granted = info.granted !== undefined ? !!info.granted : !!info.ok;
+      if (info.grantId) this.grantId = String(info.grantId);
+      return {
+        granted: granted,
+        writable: info.writable !== false,
+        name: info.name || this.dirName
+      };
     }
 
     async probe() {
@@ -202,8 +259,14 @@
           return { ok: false, cancelled: true, message: '未选择数据文件夹' };
         }
         if (grant.name) this.dirName = grant.name;
+        if (grant.grantId) this.grantId = grant.grantId;
         this.writable = grant.writable !== false;
         this.listCache.clear();
+        this.listInflight.clear();
+        if (!this.grantId) {
+          var info = await this.directoryInfo();
+          if (info && !this.dirName && info.name) this.dirName = info.name;
+        }
         return {
           ok: true,
           granted: true,
@@ -243,26 +306,57 @@
       var key = String(relDir || '');
       var cached = this.listCache.get(key);
       if (cached && Date.now() - cached.time < LIST_CACHE_MS) return cached.value;
-      try {
-        var result = normalizeListResult(await this.api.list(key));
-        var value;
-        if (!result.ok) {
-          value = {
-            ok: false,
-            code: classifyError(result.message),
-            message: result.message || '读取目录失败',
-            entries: []
-          };
-        } else {
-          value = { ok: true, entries: result.entries, truncated: result.truncated };
+      var inflight = this.listInflight.get(key);
+      if (inflight) return inflight;
+      var promise = (async function (self) {
+        try {
+          var result = normalizeListResult(await self.api.list(key));
+          var value;
+          if (!result.ok) {
+            value = {
+              ok: false,
+              code: classifyError(result.message),
+              message: result.message || '读取目录失败',
+              entries: []
+            };
+          } else {
+            value = { ok: true, entries: result.entries, truncated: result.truncated };
+          }
+          self.listCache.set(key, { time: Date.now(), value: value });
+          return value;
+        } catch (error) {
+          var code = classifyError(error);
+          var failed = { ok: false, code: code, message: errorMessage(error), entries: [] };
+          self.listCache.set(key, { time: Date.now(), value: failed });
+          return failed;
         }
-        this.listCache.set(key, { time: Date.now(), value: value });
-        return value;
+      })(this);
+      this.listInflight.set(key, promise);
+      try {
+        return await promise;
+      } finally {
+        if (this.listInflight.get(key) === promise) this.listInflight.delete(key);
+      }
+    }
+
+    async _readWithoutListing(relPath) {
+      if (!this.api || typeof this.api.read !== 'function') {
+        return { ok: false, exists: false, code: 'unsupported', message: '目录读取接口不可用' };
+      }
+      try {
+        var text = normalizeReadResult(await this.api.read(relPath));
+        if (text === null) return { ok: false, exists: false, code: 'io', message: '读取文件返回空数据' };
+        return {
+          ok: true,
+          exists: true,
+          text: text,
+          hash: U.hashText(text),
+          size: encodeText(text).length
+        };
       } catch (error) {
         var code = classifyError(error);
-        var failed = { ok: false, code: code, message: errorMessage(error), entries: [] };
-        this.listCache.set(key, { time: Date.now(), value: failed });
-        return failed;
+        if (code === 'not-found') return { ok: true, exists: false, text: null };
+        return { ok: false, exists: false, code: code, message: errorMessage(error) };
       }
     }
 
@@ -283,27 +377,127 @@
       } else if (listing.code === 'permission') {
         return { ok: false, exists: false, code: 'permission', message: listing.message };
       }
+      return this._readWithoutListing(relPath);
+    }
 
-      if (!this.api || typeof this.api.read !== 'function') {
-        return { ok: false, exists: false, code: 'unsupported', message: '目录读取接口不可用' };
+    async _scanFolderWithMedia(relDir, year, month) {
+      var media = typeof window !== 'undefined' ? window.WtaMedia : null;
+      if (!media || typeof media.scan !== 'function') {
+        return { ok: false, code: 'unsupported', message: '媒体目录扫描接口不可用' };
       }
-      try {
-        var text = normalizeReadResult(await this.api.read(relPath));
-        if (text === null) return { ok: false, exists: false, code: 'io', message: '读取文件返回空数据' };
-        return { ok: true, exists: true, text: text, hash: U.hashText(text), size: text.length };
-      } catch (error) {
-        var code = classifyError(error);
-        if (code === 'not-found') return { ok: true, exists: false, text: null };
-        return { ok: false, exists: false, code: code, message: errorMessage(error) };
+      var entries = new Map();
+      var after = 0;
+      var retriedGrant = false;
+      for (var pageIndex = 0; pageIndex < 100; pageIndex += 1) {
+        var page;
+        try {
+          page = await media.scan('folder', {
+            path: relDir,
+            grantId: this.grantId || '',
+            after: after,
+            limit: 200
+          });
+        } catch (error) {
+          return { ok: false, code: classifyError(error), message: errorMessage(error) };
+        }
+        if (!page || typeof page !== 'object') {
+          return { ok: false, code: 'io', message: '扫描目录返回空结果' };
+        }
+        if (!page.ok) {
+          var failure = classifyScanError(page);
+          if (failure === 'stale' && !retriedGrant) {
+            retriedGrant = true;
+            await this.directoryInfo();
+            pageIndex -= 1;
+            continue;
+          }
+          if (failure === 'not-found') {
+            return { ok: true, supported: true, entries: entries };
+          }
+          return {
+            ok: false,
+            code: failure === 'unsupported' ? 'unsupported' : failure,
+            message: page.message || page.error || '扫描目录失败'
+          };
+        }
+        if (page.grantId && !this.grantId) this.grantId = String(page.grantId);
+        var list = Array.isArray(page.entries) ? page.entries : [];
+        for (var i = 0; i < list.length; i += 1) {
+          var entry = list[i];
+          if (!entry || entry.directory) continue;
+          var date = dateFromFileName(entry.name);
+          if (!date || date.slice(0, 7) !== year + '-' + month) continue;
+          entries.set(date, {
+            date: date,
+            name: String(entry.name || ''),
+            size: normalizeSize(entry.size),
+            modified: normalizeModified(entry.modified)
+          });
+        }
+        if (!page.hasMore) break;
+        var next = Number(page.nextAfter);
+        if (!isFinite(next) || next <= after) break;
+        after = next;
       }
+      return { ok: true, supported: true, entries: entries };
+    }
+
+    async _scanMonthWithList(relDir, year, month) {
+      var listing = await this.listDir(relDir);
+      if (!listing.ok) {
+        if (listing.code === 'not-found') {
+          return { ok: true, supported: true, entries: new Map() };
+        }
+        if (listing.code === 'unsupported') {
+          return { ok: true, supported: false, entries: new Map() };
+        }
+        return {
+          ok: false,
+          code: listing.code,
+          message: listing.message || '读取目录失败',
+          entries: new Map()
+        };
+      }
+      var entries = new Map();
+      for (var i = 0; i < listing.entries.length; i += 1) {
+        var entry = listing.entries[i];
+        if (!entry || entry.dir) continue;
+        var date = dateFromFileName(entry.name);
+        if (!date || date.slice(0, 7) !== year + '-' + month) continue;
+        entries.set(date, {
+          date: date,
+          name: entry.name,
+          size: entry.size === undefined ? null : entry.size,
+          modified: entry.modified === undefined ? null : entry.modified
+        });
+      }
+      return { ok: true, supported: true, entries: entries };
+    }
+
+    async scanMonth(dateIso) {
+      var text = String(dateIso || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        return { ok: false, code: 'bad-date', supported: true, message: '日期格式无效', entries: new Map() };
+      }
+      var year = text.slice(0, 4);
+      var month = text.slice(5, 7);
+      var relDir = year + '/' + month;
+      var media = typeof window !== 'undefined' ? window.WtaMedia : null;
+      if (media && typeof media.scan === 'function') {
+        var scanned = await this._scanFolderWithMedia(relDir, year, month);
+        if (scanned.ok) return scanned;
+        if (scanned.code !== 'unsupported' && scanned.code !== 'io') return scanned;
+      }
+      return this._scanMonthWithList(relDir, year, month);
     }
 
     async write(relPath, text) {
       if (!this.api || typeof this.api.write !== 'function') {
         return { ok: false, code: 'unsupported', message: '目录写入接口不可用' };
       }
+      var bytes = encodeText(text);
       try {
-        var result = await this.api.write(relPath, encodeText(text));
+        var result = await this.api.write(relPath, bytes);
         if (result === false) {
           return { ok: false, code: 'io', message: '写入文件失败' };
         }
@@ -312,7 +506,14 @@
         }
         var parts = splitParent(relPath);
         this.listCache.delete(parts.parent);
-        return { ok: true };
+        var writtenSize = result && typeof result === 'object' && Number.isFinite(Number(result.size))
+          ? Number(result.size)
+          : bytes.length;
+        return {
+          ok: true,
+          size: normalizeSize(writtenSize),
+          modified: Math.floor(Date.now() / 1000) * 1000
+        };
       } catch (error) {
         var code = classifyError(error);
         return {
@@ -327,6 +528,10 @@
 
     async readDate(dateIso) {
       return this.readOptional(Common.datePath(dateIso));
+    }
+
+    async readDateDirect(dateIso) {
+      return this._readWithoutListing(Common.datePath(dateIso));
     }
 
     async writeDate(dateIso, text) {

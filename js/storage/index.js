@@ -346,6 +346,54 @@
     return state.adapter.readDate(dateIso);
   }
 
+  async function readDateDirect(dateIso) {
+    if (!state.ready || !state.adapter) {
+      return {
+        ok: false,
+        exists: false,
+        code: 'not-ready',
+        message: state.error || (state.needsPermission ? '需要重新授权数据文件夹' : '尚未选择数据文件夹')
+      };
+    }
+    if (typeof state.adapter.readDateDirect === 'function') {
+      return state.adapter.readDateDirect(dateIso);
+    }
+    return state.adapter.readDate(dateIso);
+  }
+
+  async function scanMonth(dateIso) {
+    if (!state.ready || !state.adapter) {
+      return {
+        ok: false,
+        supported: true,
+        code: 'not-ready',
+        message: state.error || (state.needsPermission ? '需要重新授权数据文件夹' : '尚未选择数据文件夹'),
+        entries: new Map()
+      };
+    }
+    if (typeof state.adapter.scanMonth !== 'function') {
+      return { ok: true, supported: false, entries: new Map() };
+    }
+    try {
+      var result = await state.adapter.scanMonth(dateIso);
+      if (!result || typeof result !== 'object') {
+        return { ok: true, supported: false, entries: new Map() };
+      }
+      if (!(result.entries instanceof Map)) {
+        result.entries = new Map();
+      }
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        supported: true,
+        code: 'io',
+        message: error && error.message ? error.message : '扫描目录失败',
+        entries: new Map()
+      };
+    }
+  }
+
   async function writeDate(dateIso, text) {
     if (!state.ready || !state.adapter) {
       return {
@@ -368,6 +416,8 @@
   TL.storage.pickDirectory = pickDirectory;
   TL.storage.ensureReady = ensureReady;
   TL.storage.readDate = readDate;
+  TL.storage.readDateDirect = readDateDirect;
+  TL.storage.scanMonth = scanMonth;
   TL.storage.writeDate = writeDate;
   TL.storage.getStatus = copyState;
 })(typeof window !== 'undefined' ? window : globalThis);
