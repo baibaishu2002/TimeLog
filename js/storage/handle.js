@@ -66,8 +66,6 @@
         request.onsuccess = function () { resolve(request.result || null); };
         request.onerror = function () { reject(request.error || new Error('读取失败')); };
       });
-    }).finally(function () {
-      // close is optional; letting the connection be GC'd is acceptable.
     });
   }
 

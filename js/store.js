@@ -12,7 +12,9 @@
   var TIMER_KEY = 'timelog.timer.v1';
   var UID_KEY = 'timelog.lastUid.v1';
   var WTA_DIR_KEY = 'timelog.wtaDir.v1';
+  var RECORD_SORT_KEY = 'timelog.recordSort.v1';
   var DRAFT_PREFIX = 'timelog.draft.';
+  var RECORD_SORTS = ['time-asc', 'time-desc', 'category-asc', 'category-desc'];
 
   var CATEGORY_PALETTE = [
     '#2f9e8f',
@@ -370,6 +372,16 @@
     return writeJson(WTA_DIR_KEY, value);
   }
 
+  function loadRecordSort() {
+    var value = readRaw(RECORD_SORT_KEY);
+    return RECORD_SORTS.indexOf(value) !== -1 ? value : 'time-asc';
+  }
+
+  function saveRecordSort(value) {
+    var mode = RECORD_SORTS.indexOf(value) !== -1 ? value : 'time-asc';
+    return writeRaw(RECORD_SORT_KEY, mode);
+  }
+
   function setPersistenceErrorHandler(handler) {
     persistenceErrorHandler = typeof handler === 'function' ? handler : null;
   }
@@ -392,6 +404,8 @@
     nextUid: nextUid,
     loadWtaDir: loadWtaDir,
     saveWtaDir: saveWtaDir,
+    loadRecordSort: loadRecordSort,
+    saveRecordSort: saveRecordSort,
     setPersistenceErrorHandler: setPersistenceErrorHandler
   };
 });

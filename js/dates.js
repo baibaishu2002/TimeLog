@@ -1,11 +1,11 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./util.js'));
+    module.exports = factory();
   } else {
     root.TL = root.TL || {};
-    root.TL.dates = factory(root.TL.util);
+    root.TL.dates = factory();
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (U) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
   var WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];

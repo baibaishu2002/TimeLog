@@ -87,7 +87,7 @@
 
     var hasTimeData = !!(prepared.wake || prepared.sleep || prepared.entries.length);
     if (!hasTimeData) {
-      return { ok: errors.length === 0, errors: errors, record: prepared, hasTimeData: false };
+      return { ok: errors.length === 0, errors: errors, record: prepared };
     }
 
     if (!prepared.wake) {
@@ -216,8 +216,7 @@
     return {
       ok: errors.length === 0,
       errors: errors,
-      record: prepared,
-      hasTimeData: true
+      record: prepared
     };
   }
 

@@ -301,7 +301,6 @@
         : { ok: false, code: 'storage', message: state.error || '应用内部存储不可用' };
     }
     if (state.backend === 'wta') {
-      if (state.ready && state.writable) return { ok: true };
       if (interactive) return pickDirectory();
       if (state.ready && !state.writable) return { ok: false, code: 'readonly', message: '数据文件夹没有写入权限，请重新选择' };
       return { ok: false, code: 'not-ready', message: '尚未授权数据文件夹' };

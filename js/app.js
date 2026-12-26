@@ -20,7 +20,7 @@
     timer: null,
     draft: null,
     drafts: new Map(),
-    review: { scope: 'day', anchor: '', pinnedName: null },
+    review: { scope: 'day', anchor: '' },
     analysis: { tab: 'today' },
     banners: new Map(),
     currentView: null,
@@ -941,21 +941,6 @@
     }
   }
 
-  async function getSavedRecord(date) {
-    var dirId = getDirId();
-    var result = await readReviewRecord(date, null);
-    if (result.ok) {
-      if (result.exists) {
-        var updates = new Map();
-        updates.set(date, result);
-        await applyReviewChanges(dirId, updates, []);
-      } else {
-        await applyReviewChanges(dirId, null, [date]);
-      }
-    }
-    return result;
-  }
-
   function refreshStorageStatus() {
     var previous = state.storage;
     state.storage = Storage.getStatus();
@@ -971,7 +956,6 @@
       await UI.alert('计时进行中', '请先结束当前计时，再切换数据文件夹。');
       return;
     }
-    var previousDirId = getDirId();
     var result = await Storage.pickDirectory();
     if (!result.ok) {
       if (!result.cancelled) UI.showToast(result.message || '选择文件夹失败', { type: 'error' });
@@ -995,9 +979,6 @@
     updateShell();
     var name = getStorage().dirName || '数据文件夹';
     UI.showToast('已选择数据文件夹：' + name + (result.migrated ? '，已迁移 ' + result.migrated + ' 个本机草稿' : ''), { type: 'success' });
-    if (previousDirId && previousDirId !== getDirId()) {
-      // 旧目录草稿保留，不迁移已选目录之间的编辑。
-    }
   }
 
   function pickDirectory() {
@@ -1138,9 +1119,7 @@
 
       var timerDirId = timer.dirId || getDirId();
       var draft;
-      if (timerDirId === getDirId() && getStorage().ready) {
-        draft = await ensureDraft(timer.startDate);
-      } else if (timerDirId === getDirId()) {
+      if (timerDirId === getDirId()) {
         draft = await ensureDraft(timer.startDate);
       } else {
         draft = Store.loadDraft(timerDirId, timer.startDate) || Store.blankDraft(timer.startDate);
@@ -1446,7 +1425,6 @@
     finalizeTimer: finalizeTimer,
     pickDirectory: pickDirectory,
     showStorageDialog: showStorageDialog,
-    getSavedRecord: getSavedRecord,
     getCachedRecords: getCachedRecords,
     scanReviewMonth: scanReviewMonth,
     readReviewRecord: readReviewRecord,

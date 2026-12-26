@@ -34,16 +34,15 @@
     return Promise.all(workers);
   }
 
-  function reviewView(rootEl) {
+  function reviewView(rootEl, options) {
     var app = TL.app;
+    var opts = options || {};
     var saved = app.getReviewState();
     var today = app.getTodayDate();
     var scope = saved.scope || 'day';
     var anchor = saved.anchor || today;
-    var pinnedName = saved.pinnedName || null;
     var requestSeq = 0;
     var contentEl = null;
-    var toolbarEl = null;
     var rangeInfo = null;
     var data = null;
     var chartNodes = [];
@@ -57,7 +56,7 @@
     view.appendChild(content);
 
     function setReviewState() {
-      app.setReviewState({ scope: scope, anchor: anchor, pinnedName: pinnedName });
+      app.setReviewState({ scope: scope, anchor: anchor });
     }
 
     function range() {
@@ -88,9 +87,7 @@
           if (scope === item.value) return;
           scope = item.value;
           anchor = app.getTodayDate();
-          pinnedName = null;
           setReviewState();
-          renderHeader();
           loadData();
         });
         scopeSwitch.appendChild(button);
@@ -104,7 +101,6 @@
       prev.addEventListener('click', function () {
         anchor = D.shiftAnchor(scope, anchor, -1);
         setReviewState();
-        renderHeader();
         loadData();
       });
       var next = UI.el('button', {
@@ -115,14 +111,13 @@
       next.addEventListener('click', function () {
         anchor = D.shiftAnchor(scope, anchor, 1);
         setReviewState();
-        renderHeader();
         loadData();
       });
-      var todayButton = UI.el('button', { class: 'button button-secondary button-small', type: 'button', text: '今天' });
+      var todayLabel = { day: '今日', week: '本周', month: '本月', year: '今年' }[scope] || '今日';
+      var todayButton = UI.el('button', { class: 'button button-secondary button-small', type: 'button', text: todayLabel });
       todayButton.addEventListener('click', function () {
         anchor = app.getTodayDate();
         setReviewState();
-        renderHeader();
         loadData();
       });
 
@@ -137,6 +132,7 @@
           todayButton
         ])
       );
+      if (typeof opts.onRangeChange === 'function') opts.onRangeChange(scope, anchor);
     }
 
     function metricCard(label, value, hint, tone) {
@@ -259,12 +255,40 @@
       return D.formatDateCN(date);
     }
 
+    function categorySegments(categories, recorded) {
+      var segments = [];
+      var sum = 0;
+      (categories || []).forEach(function (category) {
+        var minutes = Math.max(0, Number(category.minutes) || 0);
+        if (minutes <= 0) return;
+        segments.push({
+          name: category.name,
+          minutes: minutes,
+          color: app.getCategoryColor(category.name)
+        });
+        sum += minutes;
+      });
+      var remainder = Math.max(0, (Number(recorded) || 0) - sum);
+      if (remainder > 0) {
+        segments.push({
+          name: '未分类',
+          minutes: remainder,
+          color: cssVar('--muted-2', '#9a9a9a')
+        });
+      }
+      segments.sort(function (a, b) {
+        return b.minutes - a.minutes || a.name.localeCompare(b.name);
+      });
+      return segments;
+    }
+
     function dailyBarItems() {
       return data.rows.map(function (row) {
         return {
           label: labelForDate(row.date),
           title: titleForDate(row.date),
           minutes: row.recorded,
+          segments: categorySegments(row.categories, row.recorded),
           date: row.date,
           future: row.future,
           muted: !row.hasData && !row.future
@@ -292,6 +316,7 @@
           label: entry.month + '月',
           title: data.range.start.slice(0, 4) + '年' + entry.month + '月',
           minutes: entry.stats.totalRecorded,
+          segments: categorySegments(entry.stats.categories, entry.stats.totalRecorded),
           future: future,
           muted: !future && entry.stats.recordDays === 0
         };
@@ -310,12 +335,11 @@
       });
     }
 
-    function openDay(date) {
-      scope = 'day';
-      anchor = date;
-      pinnedName = null;
+    function setRange(nextScope, nextAnchor) {
+      if (!D.fromISO(nextAnchor)) return;
+      scope = nextScope === 'week' || nextScope === 'month' || nextScope === 'year' ? nextScope : 'day';
+      anchor = nextAnchor;
       setReviewState();
-      renderHeader();
       loadData();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -332,13 +356,10 @@
           items: pieItems,
           centerLabel: '合计',
           emptyText: '该范围暂无已保存记录',
+          hiddenEmptyText: '已隐藏全部类别',
           ariaLabel: rangeInfo.label + ' 分类时长环形图'
         }, {
-          pinnedName: pieItems.some(function (item) { return item.name === pinnedName; }) ? pinnedName : null,
-          onPin: function (name) {
-            pinnedName = name;
-            setReviewState();
-          }
+          toggleable: true
         });
       }
       if (scope === 'week' || scope === 'month') {
@@ -350,9 +371,7 @@
             ariaLabel: rangeInfo.label + ' 每日记录时长柱状图',
             emptyText: '该范围暂无已保存记录'
           }, {
-            selectable: true,
-            minWidth: scope === 'month' ? 560 : 0,
-            onSelect: openDay
+            minWidth: scope === 'month' ? 560 : 0
           });
         }
         var lineNode = document.getElementById('review-line');
@@ -372,7 +391,7 @@
             items: monthlyBarItems(),
             ariaLabel: rangeInfo.label + ' 每月记录时长柱状图',
             emptyText: '该年度暂无已保存记录'
-          }, { selectable: false });
+          });
         }
         var yearLine = document.getElementById('review-line');
         if (yearLine) {
@@ -398,8 +417,7 @@
 
     function renderContent() {
       UI.clear(contentEl);
-      chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
-      chartNodes = [];
+      cleanupCharts();
       if (!data) return;
 
       var topNotes = [];
@@ -463,18 +481,18 @@
         var row = data.rows[0];
         contentEl.appendChild(metricsForDay(row));
         var pieBody = UI.el('div', { class: 'chart-container', id: 'review-pie' });
-        var pieCard = chartCard('分类分布', row.future ? '未来日期' : '包含未记录', pieBody, 'chart-card-pie');
+        var pieCard = chartCard('分类分布', row.future ? '未来日期' : '', pieBody, 'chart-card-pie');
         contentEl.appendChild(pieCard);
       } else {
         contentEl.appendChild(metricsForRange(data.stats));
         var chartsRow = UI.el('div', { class: 'charts-row' });
         var pieBodyRange = UI.el('div', { class: 'chart-container', id: 'review-pie' });
-        chartsRow.appendChild(chartCard('分类分布', '包含未记录', pieBodyRange, 'chart-card-pie'));
+        chartsRow.appendChild(chartCard('分类分布', '', pieBodyRange, 'chart-card-pie'));
         var barBody = UI.el('div', { class: 'chart-container', id: 'review-bars' });
         chartsRow.appendChild(
           chartCard(
             scope === 'year' ? '每月记录时长' : '每日记录时长',
-            scope === 'year' ? '无月份下钻' : '点按查看数值，再次点按进入日复盘',
+            scope === 'year' ? '每月分类堆叠' : '',
             barBody,
             'chart-card-bars'
           )
@@ -485,7 +503,7 @@
         contentEl.appendChild(
           chartCard(
             scope === 'year' ? '每月平均作息' : '每日作息',
-            '悬停或点按查看数值',
+            '',
             lineBody,
             'chart-card-line'
           )
@@ -851,6 +869,7 @@
         chartNodes.forEach(function (node) { TL.charts.cleanup(node); });
         chartNodes = [];
       },
+      setRange: setRange,
       onThemeChange: onThemeChange,
       onSettingsChange: onSettingsChange,
       onDateChange: onDateChange,

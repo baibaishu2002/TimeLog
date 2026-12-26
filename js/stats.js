@@ -66,7 +66,7 @@
     return rows;
   }
 
-  function aggregateRows(rows, today) {
+  function aggregateRows(rows) {
     var active = [];
     for (var i = 0; i < (rows || []).length; i += 1) {
       var row = rows[i];
@@ -116,7 +116,6 @@
     var avgSleep = U.averageMinutes(avgSleepValues);
 
     return {
-      activeRows: active,
       totalRecorded: totalRecorded,
       unrecordedTotal: unrecordedTotal,
       hasUnrecorded: hasUnrecorded,
@@ -144,7 +143,6 @@
     return months.map(function (monthRows, index) {
       return {
         month: index + 1,
-        rows: monthRows || [],
         stats: aggregateRows(monthRows || [])
       };
     });

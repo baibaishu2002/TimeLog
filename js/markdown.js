@@ -205,9 +205,7 @@
       wake: wake,
       sleep: sleep,
       entries: entries,
-      warnings: warnings,
-      hasTimeData: !!(wake || sleep || entries.length),
-      raw: normalizedText
+      warnings: warnings
     };
   }
 
@@ -359,8 +357,7 @@
           description: entry.description
         };
       }),
-      warnings: parsed.warnings.slice(),
-      hasTimeData: parsed.hasTimeData
+      warnings: parsed.warnings.slice()
     };
   }
 
